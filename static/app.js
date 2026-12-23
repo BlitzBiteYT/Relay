@@ -252,6 +252,7 @@ function editStep(i) {
 }
 
 function studio() {
+  if (!S.demo && !S.active) return touchStudio();
   const r = S.active;
   if (!r) return head('Live recorder', 'Select a test workflow and explore its browser controls.', btn('new', 'New workflow', 'plus', 'primary')) +
     '<div class="stack">' + (S.runs.length ? '<div class="card pad between"><div class="row wrap">' + stage(S.runs[0]) + '<b>' + esc(S.runs[0].flow.name) + '</b><span class="muted">' + esc(S.runs[0].message) + '</span></div>' + btn('detail', 'View results', 'arrow', 'link', S.runs[0].id) + '</div>' : '') + '<div class="note">Record captures actions in order. Use the menu on a workflow to map controls, browse freely or preview saved hitboxes.</div>' + cards(S.flows) + '</div>';
@@ -387,7 +388,8 @@ function render() {
     vault,
     settings
   })[page]();
-  if (page === 'studio') refreshFrame()
+  if ($('#touchloop')) mountTouchloop();
+  else if (page === 'studio') refreshFrame()
 }
 
 function alerts() {
@@ -796,7 +798,7 @@ async function init() {
   }
 }
 setInterval(async () => {
-  if (!S || S.locked || busy || modal.open || draft) return;
+  if (!S || S.locked || busy || modal.open || draft || $('#touchloop[data-active]')) return;
   const fast = ['running', 'starting', 'waiting'].includes(S.active?.state);
   if (!fast && Date.now() - (window.lastCheck || 0) < 5000) return;
   window.lastCheck = Date.now();
