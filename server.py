@@ -7,6 +7,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -14,8 +15,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from engine import MODES, Engine, check, get, step_of, validate
-from reports import REPORT_FIELDS, configure
+from registration import dashboard_site
+from reports import REPORT_FIELDS, configure, copied_result, deliver, valid_recipient
 from services import Providers
+from site_checks import check_site, load_sites
 from store import ACTIONS, READ, Store, template, uid
 
 HERE = Path(__file__).resolve().parent
@@ -33,6 +36,7 @@ def demo_unlock(db):
 
 def create_app(root, demo=False):
     db = Store(root)
+    sites = {} if demo else load_sites(Path(root).parent / "sites.json")
     engine = Engine(db, demo=demo)
     external = Providers(db)
     mutex = asyncio.Lock()
@@ -132,6 +136,9 @@ def create_app(root, demo=False):
             github={k: github[k] for k in ("login", "result", "checked")}
             if github
             else None,
+            latestSignup=data.get("latestSignup") if not demo else None,
+            signupSites=[name for name, site in sites.items() if "signup" in site],
+            sites={name: data.get("checks", {}).get(name) for name in sites},
             device=external.device,
             alert=external.alert,
         )
@@ -241,6 +248,49 @@ def create_app(root, demo=False):
                 check(d["mail"])
                 d["mail"].update(
                     paused=False, status="Manual verification acknowledged"
+                )
+            elif action == "quickSignup":
+                check(not engine.active, "Stop the active browser session first.")
+                check(d.get("smtp"), "Configure report email with sh vm.sh setup first.")
+                recipient = x["recipient"].strip()
+                check(valid_recipient(recipient), "Enter one report email address.")
+                field = x.get("field", "Status")
+                check(field in REPORT_FIELDS, "Choose a supported result field.")
+                site = await dashboard_site(x["url"].strip(), sites)
+                details = {}
+                result = await check_site(site, details)
+                verified = result.startswith("Verified test account")
+                details["Status"] = "Verified" if verified else "Verification not confirmed"
+                copied = copied_result(field, details.get(field, "Unavailable"))
+                body = "\n".join([
+                    f"Site: {urlsplit(site['url']).hostname}",
+                    time.strftime("Checked: %Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+                    "Signup: " + details["Status"],
+                    "Copied result: " + copied,
+                    *(f"{key}: {details.get(key, 'Unavailable')}" for key in ("Plan", "Region", "Renewal")),
+                ])
+                latest = d["latestSignup"] = dict(
+                    url=site["url"], recipient=recipient, field=field, result=result, body=body,
+                    delivery="Delivery unconfirmed",
+                )
+                db.save()
+                try:
+                    await asyncio.to_thread(
+                        deliver, dict(d["smtp"], recipient=recipient), body, uid(), signup=True
+                    )
+                except Exception:
+                    pass  # Keep an uncertain delivery visible. Never retry registration.
+                else:
+                    latest["delivery"] = "Accepted by SMTP server"
+            elif action in ("sitecheck", "register"):
+                check((action == "register") == ("signup" in sites.get(x["name"], {})),
+                      "Site configuration changed. Refresh before continuing.")
+                name = x["name"]
+                check(name in sites, "Unknown site.")
+                check(not engine.active, "Stop the active browser session first.")
+                result = await check_site(sites[name])
+                d.setdefault("checks", {})[name] = dict(
+                    result=result, checked=time.time(), url=sites[name]["url"]
                 )
             elif action == "github":
                 await external.github(x["client"])
@@ -357,6 +407,7 @@ async def seed():
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("command", choices=["init", "serve", "seed", "email"])
+    p.add_argument("--if-missing", action="store_true", help="Skip existing SMTP configuration")
     p.add_argument("--demo", action="store_true")
     p.add_argument("--data-dir", type=Path, default=BASE)
     p.add_argument("--host", default="127.0.0.1")
@@ -385,7 +436,8 @@ if __name__ == "__main__":
             db.unlock(getpass.getpass("Private vault passphrase: "))
         except Exception:
             raise SystemExit("Unlock failed. Run python server.py init if needed.")
-        configure(db)
+        if not args.if_missing or not db.data.get("smtp"):
+            configure(db)
         db.db.close()
     elif args.command == "init":
         phrase = getpass.getpass("New private passphrase (16+ characters): ")

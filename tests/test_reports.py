@@ -133,3 +133,6 @@ class RepeatTests(unittest.IsolatedAsyncioTestCase):
                 letter = client.send_message.call_args.args[0]
                 self.assertEqual(letter["To"], "alerts@example.test")
                 self.assertNotIn("app-pass", letter.as_string())
+                attachment, = letter.iter_attachments()
+                self.assertEqual(attachment.get_filename(), "relay-result.txt")
+                self.assertEqual(attachment.get_content().strip(), "Status: Active")

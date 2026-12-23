@@ -27,7 +27,7 @@ def configure(db):
     if port not in ("465", "587") or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
         raise SystemExit("Invalid server or port.")
     for address in (sender, recipient):
-        if not re.fullmatch(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", address, re.ASCII):
+        if not valid_recipient(address):
             raise SystemExit("Enter one email address per prompt.")
     password = getpass.getpass("SMTP app password: ")
     if not password:
@@ -39,14 +39,26 @@ def configure(db):
     print("Saved to the private vault. No email was sent.")
 
 
-def deliver(config, body, message_id):
+def valid_recipient(address):
+    return isinstance(address, str) and len(address) <= 254 and bool(
+        re.fullmatch(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", address, re.ASCII)
+    )
+
+
+def copied_result(field, value):
+    return f"{field}: {value}"
+
+
+def deliver(config, body, message_id, *, signup=False):
     message = EmailMessage()
     message["From"] = config["sender"]
     message["To"] = config["recipient"]
-    message["Subject"] = "Relay · synthetic account check"
+    message["Subject"] = "Relay · signup report" if signup else "Relay · synthetic account check"
     message["Message-ID"] = "<" + message_id + "@relay.invalid>"
     message["Date"] = formatdate(localtime=False)
     message.set_content(body)
+    filename = "relay-signup.txt" if signup else "relay-result.txt"
+    message.add_attachment(body, subtype="plain", filename=filename)
     tls = ssl.create_default_context()
     addr = config["host"], config["port"]
     with (
@@ -71,7 +83,7 @@ async def report(store, run, field, demo):
         raise ValueError("Select an available test result in Collect on completion.")
     body = (
         f"{run['flow']['site'].title()} test signup · run {run['number']} of {run['total']}\n"
-        f"{field}: {value}"
+        + copied_result(field, value)
     )
     status = run["report"] = {
         "body": body,

@@ -311,10 +311,29 @@ async function refreshFrame() {
   }
 }
 
+function siteChecks() {
+  if (S.demo) return '';
+  const cards = Object.entries(S.sites).map(([name, last]) =>
+    '<div class="card pad stack"><h3>' + esc(name) + '</h3>' +
+    (last ? '<small>' + esc(last.url) + ' · ' + when(last.checked) + '</small><p>' + esc(last.result) + '</p>' : '') +
+    (S.signupSites.includes(name) ? btn('register', 'Register test account', 'play', 'primary', name) :
+      btn('sitecheck', 'Check code field', 'play', 'primary', name)) + '</div>');
+  const last = S.latestSignup;
+  return '<div class="card pad stack"><h3>Test signup</h3>' +
+    '<p>Register one account on your staging site with Mailpit. Email the result, plan, region and renewal as a .txt file.</p>' +
+    (S.emailReady ? btn('openSignup', 'New signup test', 'plus', 'primary') :
+      '<div class="note">Run <code>sh vm.sh setup</code> on the VM to configure outgoing email.</div>') +
+    (last ? '<h3>Latest report</h3><p>' + esc(last.result) + '</p><div>' +
+      last.body.split('\n').map(line => '<div>' + esc(line) + '</div>').join('') +
+      '</div><small>' + esc(last.delivery) + ' · ' + esc(last.recipient) + '</small>' : '') +
+    '</div>' + (cards.length ? '<h2>Configured sites</h2><div class="grid">' + cards.join('') + '</div>' : '')
+
+}
+
 function accounts() {
   const a = S.accounts.map(a => '<div class="card pad stack"><div class="between"><div class="row">' + site(a.site) + '<div><h3>' + esc(a.address) + '</h3><small>' + when(a.checked) + '</small></div></div>' + btn('check', 'Check again', 'play', 'small', a.id) + '</div><div>' + details(a.result) + '</div></div>');
   if (S.github) a.unshift('<div class="card pad stack"><div class="between"><div class="row">' + site("github") + '<h3>' + esc(S.github.login) + '</h3></div>' + btn('refresh', 'Check again', 'play', 'small') + '</div><div>' + details(S.github.result) + '</div>' + btn('disconnect', 'Disconnect', '', 'danger', 'github') + '</div>');
-  return head('Accounts', 'Review saved account checks and restore an isolated session.', S.demo || S.github ? '' : btn('connect', 'Connect GitHub', 'plus', 'primary')) + (S.alert ? '<p>' + esc(S.alert) + '</p>' : '') + (S.device ? '<div class="note">Enter <b>' + esc(S.device) + '</b> at <a href="https://github.com/login/device" target="_blank" rel="noopener">GitHub device login</a>. Waiting for consent…</div>' : '') + (a.length ? '<div class="grid">' + a.join('') + '</div>' : '<div class="card empty">Run a workflow to see its saved account here.</div>')
+  return head('Accounts', 'Review saved account checks and restore an isolated session.', S.demo || S.github ? '' : btn('connect', 'Connect GitHub', 'plus', 'primary')) + siteChecks() + (S.alert ? '<p>' + esc(S.alert) + '</p>' : '') + (S.device ? '<div class="note">Enter <b>' + esc(S.device) + '</b> at <a href="https://github.com/login/device" target="_blank" rel="noopener">GitHub device login</a>. Waiting for consent…</div>' : '') + (a.length ? '<div class="grid">' + a.join('') + '</div>' : '<div class="card empty">Run a workflow to see its saved account here.</div>')
 }
 
 function privateNote() {
@@ -355,7 +374,7 @@ function settings() {
 function render() {
   if (!S || S.locked) return;
   page = location.hash.slice(1);
-  if (!Object.hasOwn(nav, page)) page = 'overview';
+  if (!Object.hasOwn(nav, page)) page = S.demo ? 'overview' : 'accounts';
   if (page !== 'flows') draft = null;
   shell();
   $('#content').innerHTML = ({
@@ -672,6 +691,41 @@ async function action(a, id) {
     name: $('#name')?.value,
     password: $('#secret').value
   });
+  if (a === 'openSignup') {
+    popup('New signup test', '<label>Signup URL<input type="url" id="signupUrl" placeholder="https://staging.example.com/signup" required></label>' +
+      '<label>Report email<input type="email" id="signupRecipient" placeholder="you@example.com" required></label>' +
+      '<label>Copy result and email (optional)<select id="signupField">' + options(S.reportFields, S.latestSignup?.field || 'Status') + '</select></label>' +
+      '<p>Use a site you own that sends test mail to this VM’s Mailpit. The report excludes passwords and codes.</p>' +
+      btn('quickSignup', 'Register and email report', 'mail', 'primary'));
+    $('#signupUrl').value = S.latestSignup?.url || '';
+    $('#signupRecipient').value = S.latestSignup?.recipient || '';
+    return
+  }
+  if (a === 'quickSignup') {
+    const url = $('#signupUrl'), recipient = $('#signupRecipient');
+    if (!url.reportValidity() || !recipient.reportValidity()) return;
+    const button = $('[data-a="quickSignup"]');
+    button.disabled = true;
+    button.textContent = 'Running test and sending report…';
+    try {
+      await send(a, {url: url.value, recipient: recipient.value, field: $('#signupField').value})
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Register and email report'
+    }
+    return
+  }
+  if (a === 'register') {
+    if (!confirm('Create and verify one test account on ' + id + '?')) return;
+    popup('Registering test account', '<p>Waiting for signup, Mailpit delivery and site confirmation. This can take a minute.</p>');
+    try {
+      await send(a, {name: id})
+    } finally {
+      modal.close()
+    }
+    return
+  }
+  if (a === 'sitecheck') return send(a, {name: id});
   if (a === 'connect') {
     popup('Authorize GitHub', '<p>Use your OAuth app with device flow enabled. Only read:user is requested.</p><label>Client ID<input id="client"></label>' + btn('github', 'Request device code', 'github', 'primary'));
     return

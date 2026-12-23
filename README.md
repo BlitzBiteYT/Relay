@@ -2,7 +2,73 @@
 
 Relay is a single-user, single-VM browser workflow lab and account monitor. The dashboard controls one Playwright browser session at a time. It includes two offline sites, a live recorder, a synthetic inbox, an encrypted vault and optional private integrations. No GitHub email list or cloud AI service is required.
 
-## Codex Cloud
+## Codex Cloud private workspace
+
+Install the locked dependencies in .venv as shown below. From a local terminal with Codex signed in, replace ENV_ID with the current Cloud environment ID and run
+
+```bash
+ssh -t -L 127.0.0.1:3000:127.0.0.1:3100 -o ExitOnForwardFailure=yes -o 'ProxyCommand=codex tcp-tunnel --environment-id %n' agent@ENV_ID 'cd /workspace/Relay && sh vm.sh launch'
+```
+
+On first launch, choose a private passphrase of at least 16 characters at the terminal prompts. Keep the session open and unlock http://127.0.0.1:3000 in your local browser. Stop any existing local tunnel on port 3000 first.
+
+The launch command checks the encrypted vault for outbound SMTP settings and prompts for them if needed. Use your sending provider's SMTP server and app password. Press Enter for the default workflow recipient if you only use dashboard signups. The dashboard email overrides it for a single signup. The launcher reuses a local Mailpit or starts the installed binary for the session. Follow the Mailpit routing instructions below before registering.
+
+### Two-field signup
+
+In **Accounts → New signup test**, enter the HTTPS signup URL of your staging site and the report email, then choose **Register and email report**. Each click runs once. The optional **Copy result and email** menu defaults to Status and can select Plan, Renewal, Region, Notifications or Alert. The latest report appears on Accounts. The email body and `relay-signup.txt` contain the site hostname, UTC time, verification outcome, selected result and available plan, region and renewal. The existing workflow email step also attaches its result as `relay-result.txt`. SMTP acceptance does not guarantee inbox delivery.
+
+The automatic path uses a public HTTPS hostname with no custom port, query or fragment. It expects standard same-origin forms with one email input, up to two password fields, a single code input and one submit button per form. Mailpit must receive a unique 4–8 digit code from the signup hostname (for example, qa@staging.example.com for staging.example.com). Show a visible verified marker such as `#verified`, `[data-test="verified-account"]` or “Email verified”. Show account details as visible labeled lines such as `Plan: Pro` and `Region: Europe` on that page. Only recognized values from registration.py are copied. Missing or ambiguous details appear as Unavailable. No passwords, verification codes, inbox messages or arbitrary page text are emailed.
+
+### Optional site configuration
+
+For custom selectors or another sender, the dashboard uses a configured signup entry matching the exact URL. For read-only field checks, create `/workspace/relay-data/sites.json` on the VM (or `$RELAY_HOME/sites.json` for custom installations). Replace these examples with your own test pages and restart the private server.
+
+```json
+{
+  "Store": {"url": "https://store.example.test/verify"},
+  "Portal": {"url": "https://portal.example.test/check", "selector": "#verificationCode"}
+}
+```
+
+Choose **Check code field** on each site. The VM opens a fresh sandboxed Chromium session, permits same-origin GET requests and checks for exactly one visible, editable field. By default it matches inputs with autocomplete one-time-code or name code or otp. Supply a CSS selector for other markup. Use direct test pages without secrets in the URL. Pages requiring a previous login, cross-origin scripts or POST requests need a dedicated test page. Checks do not request, retrieve or submit codes. Orbit and Grove remain offline browser tests.
+
+### Register and verify a staging account with Mailpit
+
+Install Mailpit on the VM (tested with v1.35.1). If running without the launch command, in a separate VM terminal run `cd /workspace/Relay && sh vm.sh mailpit` and leave it running. The launcher uses `/workspace/relay-tools/mailpit`, a binary specified by `MAILPIT_BIN`, or mailpit on PATH. Skip this step if Mailpit is already running on the following ports.
+
+Configure your staging application's SMTP transport to deliver test mail to the VM's Mailpit on loopback port 1025. For a remote staging app, use a private tunnel from that host to the VM. Loopback on the staging host alone cannot reach the VM. Keep the SMTP service and Mailpit API (127.0.0.1 port 8025) private. Use a test-only instance without outbound forwarding. Staging must accept addresses ending in @relay.test.
+
+Add a signup entry to sites.json and restart Relay. Use the signup URL and your site's actual CSS selectors and sender.
+
+```json
+{
+  "Store QA": {
+    "url": "https://staging.example.test/signup",
+    "selector": "#verificationCode",
+    "signup": {
+      "email": "#email",
+      "password": "#password",
+      "confirm": "#repeat-password",
+      "submit": "#create-account",
+      "sender": "accounts@example.test",
+      "digits": 6,
+      "verify": "#verify",
+      "success": "[data-test='verified-account']"
+    }
+  }
+}
+```
+
+Omit password and confirm selectors for fields your form doesn't have. The top-level selector identifies the single code input. Choose a success element only shown after verification. Use same-origin GET/POST pages without third-party dependencies. The test leaves challenges and additional signup fields to the site operator.
+
+In private **Accounts**, choose **Register test account** and confirm. Each click creates one new test address and a random throwaway password. Relay checks Mailpit before signup, waits up to 45 seconds for mail addressed only to that recipient from the specified sender, and requires one distinct numeric code of the configured length (4–8 digits, default 6) in the message text. It fills the code, clicks verify and waits for the success element. No external inbox is read.
+
+Relay stores the latest result and test address in the private vault. It does not retain the password, code or message. Mailpit retains mail according to its own settings. A failed run can leave an unverified account. Check staging before retrying and clean up test accounts there.
+
+Run the end-to-end test with `RELAY_TEST_MAILPIT=/workspace/relay-tools/mailpit .venv/bin/python -m unittest discover -s tests -p test_registration.py -v`. It starts a separate Mailpit on loopback ports 11025 and 18025 and a temporary signup server.
+
+## Optional Codex Cloud demo
 
 Connect this repository to your environment and enable an owner-only HTTP preview on port 3000. From the repository root, use Python 3.12 with sandboxed Chromium installed. Run these setup commands once in a new workspace.
 
@@ -76,7 +142,7 @@ For the configured Codex VM, `sh vm.sh setup` handles private initialization and
 - **Manual CAPTCHA** pauses at a local shape challenge. Open the live browser, follow the instruction yourself and press **Resume**. Resuming early leaves the run paused. Enable audio and optional browser notifications in **Settings** with the tab open. Mobile browser support varies.
 - **Missing email** and **Expired code** exercise failure paths. Set a short timeout for a quick test. Use **Retry delivery** to simulate a fresh successful message for the current test. Normal polling is once per second with a default timeout of 120 seconds. Change the delay or timeout per workflow in seconds.
 - Pause, stop or skip from the session controls. A server restart leaves unfinished work paused. Unlock if needed, open the session and press **Resume**. The mock server records a receipt before proceeding past a form submission. Recovery checks this receipt, restores cookies and reissues a synthetic delivery if needed. Real codes are never read by this mechanism.
-- Each test origin is implemented inside Playwright using request interception. Only `orbit.test` and `grove.test` are supported, with a different form layout for each. There is no arbitrary URL runner. Unknown destinations and resource requests are blocked. Test codes stay in memory. The browser handles verification exclusively on synthetic forms.
+- Each offline workflow origin is implemented inside Playwright using request interception. Only `orbit.test` and `grove.test` are supported, with a different form layout for each. There is no arbitrary URL runner. Unknown destinations and resource requests are blocked. Test codes stay in memory. The private Mailpit signup check is separate from these offline workflows.
 
 ## Private mode and SSH
 
