@@ -1,0 +1,13 @@
+__pycache__/
+.env*
+*.db*
+*.sqlite*
+.venv/
+data/
+
+.ruff_cache/
+relay-data/
+*.key
+*.pem
+*.lock-journal
+*.log
