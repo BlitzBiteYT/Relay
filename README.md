@@ -2,6 +2,21 @@
 
 Relay is a single-user, single-VM browser workflow lab and account monitor. The dashboard controls one Playwright browser session at a time. It includes two offline sites, a live recorder, a synthetic inbox, an encrypted vault and optional private integrations. No GitHub email list or cloud AI service is required.
 
+## Touchloop live recorder
+
+[Mobile preview](previews/touchloop.png)
+
+Unlock the private workspace and open **Live recorder** at `/#studio`. Finish any active workflow first. The recorder runs inside Relay with the existing Python dependencies. A phone only needs a browser and the existing private tunnel.
+
+1. Enter a public HTTPS address for a site you have permission to use. Start with a domain and path, without a query string, fragment, credentials or custom port.
+2. Press **Record**. The centered view streams a fresh Chromium tab at 390 × 844. Tap, drag, swipe with one finger or use a mouse wheel. Wait for scrolling to settle.
+3. **Save** stores gestures, URLs, scroll positions and timings in the encrypted vault. Screenshots, typed text and the browser profile are excluded. URLs can contain secrets, so avoid sensitive pages. **Stop** discards the session. Leaving the recorder also discards unsaved gestures.
+4. Select a recording, choose 0.5×, 1× or 2× and press **Replay**. Confirm only when safe. Playback repeats real actions, including submissions. **Stop** interrupts playback, and **×** deletes the selected recording.
+
+Coordinate replay depends on layout, navigation, timing and the initial state. The view supports one tab. Popups, typing, native pickers and multi-touch gestures are unsupported. A changed URL may interrupt playback. Each recording allows up to one hour and 20,000 events. The vault holds up to 40 recordings. The private recorder uses a loopback-only CONNECT proxy for public HTTPS destinations on port 443. If configured, an unauthenticated HTTP proxy from `HTTPS_PROXY` or `https_proxy` handles upstream connections and must enforce public-only destinations.
+
+The demo remains offline. Recording on a synthetic workflow card still edits its test steps. Those steps and private gesture recordings are separate.
+
 ## Codex Cloud private workspace
 
 Install the locked dependencies in .venv as shown below. From a local terminal with Codex signed in, replace ENV_ID with the current Cloud environment ID and run
