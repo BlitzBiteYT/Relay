@@ -188,6 +188,31 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             self.assertFalse(errors)
                             await browser.close()
                             return
+                        # Video must keep updating even when the input request stalls.
+                        await page.evaluate("""() => {
+                            const original = window.fetch;
+                            const wait = new Promise(resolve => window.releaseTick = resolve);
+                            window.fetch = async (...args) => {
+                                if (args[0] === '/api/touch' && JSON.parse(args[1].body).op === 'tick') {
+                                    window.waiting = true;
+                                    await wait;
+                                }
+                                return original(...args);
+                            };
+                        }""")
+                        async def wait_until(expression):
+                            async with asyncio.timeout(5):
+                                while not await page.evaluate(expression):
+                                    await asyncio.sleep(.05)
+
+                        await wait_until("window.waiting")
+                        await pages[0].evaluate("document.body.style.background = 'blue'")
+                        await wait_until("""() => {
+                            const pixel = document.querySelector('#tl-stage canvas')
+                                .getContext('2d').getImageData(100,400,1,1).data;
+                            return pixel[2] > 220 && pixel[0] < 30;
+                        }""")
+                        await page.evaluate("window.releaseTick()")
                         await page.touchscreen.tap(x, y + 40)
                         await pages[0].get_by_text("Tapped").wait_for(timeout=4000)
                         await page.mouse.move(x, y + rect["height"]*.85)

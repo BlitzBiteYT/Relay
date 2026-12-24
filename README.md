@@ -25,7 +25,7 @@ Detection uses visible controls and common widget identifiers. For a custom chal
 
 In **Live recorder**, check **Outline controls** before pressing **Record**. Green outlines mark fields and dropdowns. Purple outlines mark buttons, links and toggles. Tap an outline to choose an action. **Cancel** leaves the page untouched. Swipes scroll and taps outside the outlines do nothing.
 
-- **Email** generates one fresh `@relay.test` address per recording or replay. Repeated email steps use the same address within that run. Test mail needs your own routing. If you have connected Mail.tm, you can also choose its existing address.
+- **Test only · @relay.test** generates one fresh `@relay.test` address per recording or replay. Repeated email steps use the same address within that run. Test mail needs your own routing. Choose **Email · Connected Mail.tm inbox** to fill the existing address connected under **Inboxes**.
 - **Password** fills a password input with the test password you select from **Secure vault**. This sends the password to the displayed site. Use dedicated test credentials only. The recording references the vault entry and the recorder never uses the workspace unlock phrase.
 - **Focus only** focuses a field. For a dropdown, choose an option. For a button, classify the click as a normal click, Next, Submit or Toggle. Each performs one click.
 

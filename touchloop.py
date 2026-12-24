@@ -156,7 +156,7 @@ class Touchloop:
             self.controls = Controls(self.page, data) if self.guided else None
             self.cdp = await self.page.context.new_cdp_session(self.page)
             self.cdp.on("Page.screencastFrame", self.capture)
-            await self.cdp.send("Page.startScreencast", dict(format="jpeg", quality=80))
+            await self.cdp.send("Page.startScreencast", dict(format="jpeg", quality=72))
             self.last = time.monotonic()
             if tape:
                 self.task = asyncio.create_task(self.play(tape, speed))
@@ -284,7 +284,7 @@ class Touchloop:
             await self.scroll_checkpoint()
         boxes = await self.controls.boxes() if self.guided and self.mode == "recording" else []
         return dict(mode=self.mode, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
-                    image=self.frame if seen != self.serial else "",
+                    image=self.frame if seen is not None and seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)
 
     def save(self, db):

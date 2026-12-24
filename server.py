@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from touchloop import Touchloop
@@ -183,6 +183,21 @@ def create_app(root, demo=False):
             await recorder.start(owner, tape["url"], tape, x["speed"], data=db.data)
             return {}
         check(recorder.owner == owner, "Recorder session ended.")
+        if op == "frames":
+            # Bind to this specific run, even if the same tab starts another one.
+            page = recorder.page
+
+            async def frames():
+                sent = 0
+                while (recorder.owner == owner and recorder.page is page
+                       and sessions.get(token, 0) > time.time()):
+                    if recorder.serial != sent:
+                        sent = recorder.serial
+                        yield f"{sent}:{recorder.frame}\n"
+                    await asyncio.sleep(1 / 30)
+
+            return StreamingResponse(frames(), media_type="application/octet-stream",
+                                     headers={"X-Accel-Buffering": "no"})
         if op == "tick":
             return await recorder.tick(x["events"], x["seen"], x.get("manual") is True)
         check(op in ("save", "stop"))

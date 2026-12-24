@@ -113,6 +113,43 @@ function mountTouchloop() {
       body:JSON.stringify({tab,op:'stop'})}).catch(() => {});
   }
 
+  async function showFrame(serial, jpeg, signal) {
+    if (serial <= seen || signal.aborted) return;
+    const img = new Image();
+    img.src = 'data:image/jpeg;base64,' + jpeg;
+    await img.decode();
+    if (serial <= seen || signal.aborted || !box.isConnected) return;
+    seen = serial;
+    image = img;
+    canvas.hidden = false;
+    empty.hidden = true;
+    paint();
+  }
+
+  async function streamFrames(stream) {
+    const {signal} = stream.controller;
+    const res = await fetch('/api/touch', {
+      method:'POST', signal, headers:{'Content-Type':'application/json','X-Relay':'1'},
+      body:JSON.stringify({tab,op:'frames'})
+    });
+    if (!res.ok || !res.body) return;
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    while (!signal.aborted) {
+      const {value, done} = await reader.read();
+      if (done) return;
+      buffer += decoder.decode(value);
+      const end = buffer.lastIndexOf('\n');
+      if (end < 0) continue;
+      // A slow connection can deliver multiple frames together. Show only the latest.
+      const line = buffer.slice(buffer.lastIndexOf('\n', end-1)+1, end);
+      buffer = buffer.slice(end+1);
+      const split = line.indexOf(':');
+      await showFrame(Number(line.slice(0,split)), line.slice(split+1), signal);
+      stream.last = performance.now();
+    }
+  }
+
   async function run(op) {
     if (mode !== 'idle') return;
     events.length = 0;
@@ -122,6 +159,7 @@ function mountTouchloop() {
     pointer = finish = null;
     canvas.hidden = true;
     empty.hidden = false;
+    const stream = {controller:new AbortController(), last:-Infinity};
     controls('loading', 'Opening…');
     try {
       if (!await request(op, {url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
@@ -129,17 +167,15 @@ function mountTouchloop() {
       controls(op === 'record' ? 'recording' : 'playing', 'Connecting…');
       while (box.isConnected) {
         if (finish === 'stop' || (finish && !events.length)) break;
-        const data = await request('tick', {events:events.splice(0, 80), seen, manual:mode === "manual"});
+        const streaming = performance.now() - stream.last < 500;
+        const data = await request('tick', {events:events.splice(0, 80),
+          seen:streaming ? null : seen, manual:mode === "manual"});
         if (!data || !box.isConnected) return;
-        if (data.image) {
-          const img = new Image();
-          img.src = 'data:image/jpeg;base64,' + data.image;
-          await img.decode();
-          image = img;
-          canvas.hidden = false;
-          empty.hidden = true;
-
-          seen = data.serial;
+        if (data.image) await showFrame(data.serial, data.image, stream.controller.signal);
+        if (seen && !stream.started) {
+          stream.started = true;
+          // Ordinary ticks also carry images if streaming is blocked or stalls.
+          streamFrames(stream).catch(() => { stream.last = -Infinity; });
         }
         if (data.mode === 'manual' && mode !== 'manual') {
           pausedAt = performance.now();
@@ -154,7 +190,7 @@ function mountTouchloop() {
         host = data.host;
         address.textContent = mode === 'manual' ? 'Complete verification here. Taps are not saved.' : host || 'Loading…';
         boxes = data.boxes || [];
-        if (data.image || guided.checked) paint();
+        if (guided.checked) paint();
         if (data.notice) toast(data.notice);
         if (data.mode === 'finished' || data.mode === 'interrupted') {
           finish = data.mode;
@@ -162,7 +198,7 @@ function mountTouchloop() {
         }
         count = data.count;
         if (mode === 'manual') {
-          await new Promise(resolve => setTimeout(resolve, 45));
+          await new Promise(resolve => setTimeout(resolve, events.length ? 0 : 20));
           continue;
         } else if (op === 'record' && full()) {
           if (pointer !== null) {
@@ -174,7 +210,7 @@ function mountTouchloop() {
           status.textContent = op === 'record' ? '● Recording · ' + count : 'Replaying';
         }
         save.disabled = !data.count || pointer !== null || !!finish;
-        await new Promise(resolve => setTimeout(resolve, 45));
+        await new Promise(resolve => setTimeout(resolve, events.length ? 0 : 20));
       }
       if (!box.isConnected) return;
       const result = await request(finish === 'save' ? 'save' : 'stop');
@@ -185,6 +221,8 @@ function mountTouchloop() {
       await request('stop').catch(() => {});
       controls('idle', 'Stopped');
       toast(error.message);
+    } finally {
+      stream.controller.abort();
     }
   }
   form.onsubmit = e => { e.preventDefault(); url.blur(); run('record'); };
@@ -246,7 +284,7 @@ function mountTouchloop() {
       }
     } else {
       if (b.email) {
-        option('email','Email · Generate @relay.test');
+        option('email','Test only · @relay.test');
         if (S.mail) option('mail','Email · Connected Mail.tm inbox');
       }
       if (b.password) option('password','Password · From vault');
@@ -262,7 +300,7 @@ function mountTouchloop() {
     $('#tl-password-label').hidden = key !== 'password';
     $('#tl-warning').textContent = ({
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
-      email:'One fresh test address per run. Delivery requires a test mail route.',
+      email:'This address has no public inbox. ' + (S.mail ? 'Choose Connected Mail.tm inbox to receive mail.' : 'Connect Mail.tm under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',
       focus:'Focuses this field without entering text.'
