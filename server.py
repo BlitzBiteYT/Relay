@@ -153,7 +153,11 @@ def create_app(root, demo=False):
         op = x["op"]
         tapes = db.data.get("recordings", {})
         if op == "list":
-            return {"items": [dict(id=k, url=v["url"], created=v["created"])
+            return {"items": [dict(id=k, url=v["url"], created=v["created"],
+                                   guided=v.get("guided", False),
+                                   fills=sorted({e["action"] for e in v["events"]
+                                                 if e["type"] == "control" and
+                                                 e["action"] in ("email", "mail", "password")}))
                               for k, v in reversed(tapes.items())]}
         if op == "delete":
             check(not recorder.owner and x["id"] in tapes)
@@ -164,11 +168,11 @@ def create_app(root, demo=False):
         check(isinstance(owner[1], str) and 0 < len(owner[1]) <= 64)
         if op == "record":
             check(len(tapes) < 40, "Delete a recording to make space.")
-            await recorder.start(owner, x["url"])
+            await recorder.start(owner, x["url"], guided=x.get("guided") is True, data=db.data)
             return {}
         if op == "play":
             tape = tapes[x["id"]]
-            await recorder.start(owner, tape["url"], tape, x["speed"])
+            await recorder.start(owner, tape["url"], tape, x["speed"], data=db.data)
             return {}
         check(recorder.owner == owner, "Recorder session ended.")
         if op == "tick":

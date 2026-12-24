@@ -1,0 +1,127 @@
+"""Inspect the live document and resolve user-approved control actions."""
+
+import hashlib
+import secrets
+from urllib.parse import urlsplit
+
+from playwright.async_api import Error
+
+from engine import check
+
+
+# No input values are read. On selection, return the actual matching element,
+# never a selector or coordinates supplied by the dashboard.
+SCAN = """wanted => {
+  const selector = 'button, input:not([type=hidden]), textarea, select, a[href], ' +
+    '[role=button], [role=link], [role=checkbox], [role=radio], [role=switch], ' +
+    '[role=combobox], [role=textbox], [contenteditable=true], summary';
+  const boxes = [];
+  for (const el of document.querySelectorAll(selector)) {
+    if (el.matches(':disabled, input[type=file]') ||
+        el.closest('[inert],[aria-disabled=true]') ||
+        !el.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
+    const r = el.getBoundingClientRect();
+    let x = Math.max(0,r.left), y = Math.max(0,r.top);
+    let right = Math.min(innerWidth,r.right), bottom = Math.min(innerHeight,r.bottom);
+    for (let p=el.parentElement; p && p!==document.body; p=p.parentElement) {
+      const s=getComputedStyle(p), rect=p.getBoundingClientRect();
+      if (s.overflowX!=='visible') { x=Math.max(x,rect.left); right=Math.min(right,rect.right); }
+      if (s.overflowY!=='visible') { y=Math.max(y,rect.top); bottom=Math.min(bottom,rect.bottom); }
+    }
+    if (right-x<2 || bottom-y<2) continue;
+    const front = document.elementFromPoint((x+right)/2,(y+bottom)/2);
+    if (!front || front.closest(selector)!==el) continue;
+    const path = [];
+    for(let n=el; n; n=n.parentElement) {
+      if(n.id && document.querySelectorAll('#'+CSS.escape(n.id)).length===1){
+        path.unshift('#'+CSS.escape(n.id)); break;
+      }
+      path.unshift(n.localName+':nth-child('+(Array.prototype.indexOf.call(n.parentNode.children,n)+1)+')');
+    }
+    const tag=el.localName, type=el.type || el.getAttribute('role') || tag;
+    const field = tag==='textarea'||el.isContentEditable||
+      (tag==='input' && ['text','email','password','search','tel','url','number'].includes(type));
+    const kind=tag==='select'?'select':field?'field':'button';
+    const name=(el.getAttribute('aria-label') || el.labels?.[0]?.innerText ||
+      el.placeholder || (kind==='button' && el.innerText) || el.name || type).trim().slice(0,80);
+    const options=kind==='select'?Array.from(el.options,(o,index)=>({
+      index,label:o.label.slice(0,80),disabled:o.matches(':disabled')
+    })).slice(0,300):[];
+    const key=JSON.stringify([location.href,path,tag,type,el.name,name,el.getAttribute('href'),options]);
+    if(wanted!==null) {
+      if(key===wanted) return el;
+      continue;
+    }
+    boxes.push({key,x,y,w:right-x,h:bottom-y,kind,name,type,options,
+      password:tag==='input' && type==='password' && !el.readOnly,
+      email:field && !el.readOnly && ['text','email'].includes(type)});
+  }
+  return wanted===null ? boxes : null;
+}"""
+
+
+class Controls:
+    def __init__(self, page, data):
+        self.page = page
+        self.data = data
+        self.origin = urlsplit(page.url)[:2]
+        self.email = f"relay-{secrets.token_hex(12)}@relay.test"
+
+    async def scan(self):
+        if urlsplit(self.page.url)[:2] != self.origin or self.origin[0] != "https":
+            return {}
+        controls = {}
+        for box in await self.page.evaluate(SCAN, None):
+            key = box.pop("key")
+            ident = hashlib.sha256(key.encode()).hexdigest()
+            controls[ident] = (key, dict(box, id=ident))
+        return controls
+
+    async def boxes(self):
+        try:
+            return [box for _, box in (await self.scan()).values()]
+        except Error:
+            return []  # A new document is loading.
+
+    async def apply(self, event):
+        selected = (await self.scan()).get(event["id"])
+        check(selected, "Control changed. Select it again.")
+        key, box = selected
+        action = event["action"]
+        handle = await self.page.evaluate_handle(SCAN, key)
+        try:
+            el = handle.as_element()
+            check(el and self.page.url == event["url"], "Page changed. Select again.")
+            if action in ("email", "mail"):
+                check(box["email"])
+                mail = self.data.get("mail")
+                check(action == "email" or mail, "Connect a temporary mailbox first.")
+                await el.fill(self.email if action == "email" else mail["address"], timeout=2500)
+            elif action == "password":
+                check(box["password"] and event["vault"] in self.data["vault"],
+                      "Select an existing password and a password field.")
+                await el.fill(self.data["vault"][event["vault"]]["secret"], timeout=2500)
+            elif action == "select":
+                index = event["index"]
+                check(box["kind"] == "select" and type(index) is int and
+                      0 <= index < len(box["options"]) and not box["options"][index]["disabled"])
+                await el.select_option(index=index, timeout=2500)
+            else:
+                check((box["kind"] == "button" and action in ("click", "submit", "next", "toggle"))
+                      or (box["kind"] == "field" and action == "focus"))
+                await el.click(timeout=2500)
+        finally:
+            await handle.dispose()
+
+
+def control_event(raw):
+    check(isinstance(raw["id"], str) and len(raw["id"]) == 64)
+    action = raw["action"]
+    check(isinstance(action, str) and len(action) <= 12)
+    event = dict(type="control", id=raw["id"], action=action)
+    if action == "password":
+        check(isinstance(raw["vault"], str))
+        event["vault"] = raw["vault"]
+    if action == "select":
+        event["index"] = raw["index"]
+    return event

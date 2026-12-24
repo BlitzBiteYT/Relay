@@ -12,7 +12,16 @@ function touchStudio() {
         Enter a public HTTPS address and press Record. Tap or swipe in this window, then save to your vault.</div>
       <canvas width="390" height="844" hidden aria-label="Live website"></canvas>
     </div>
-    <small id="tl-address">Gestures only · Avoid sensitive pages</small>
+    <div class="tl-mode"><label><input id="tl-guided" type="checkbox"> Outline controls</label>
+      <small id="tl-address">Free gestures</small></div>
+    <dialog id="tl-choice">
+      <h3 id="tl-target"></h3><p id="tl-origin"></p>
+      <label>Control type<select id="tl-action"></select></label>
+      <label id="tl-password-label">Vault password<select id="tl-password"></select></label>
+      <p id="tl-warning"></p>
+      <div class="row actions"><button id="tl-cancel">Cancel</button>
+        <button class="primary" id="tl-apply">Apply</button></div>
+    </dialog>
     <div class="tl-tools">
       <select id="tl-tapes" aria-label="Saved recordings"></select>
       <select id="tl-speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
@@ -29,6 +38,9 @@ function mountTouchloop() {
     record = $('#tl-record'), stop = $('#tl-stop'), save = $('#tl-save'),
     tapes = $('#tl-tapes'), speed = $('#tl-speed'), play = $('#tl-play'),
     del = $('#tl-delete'), address = $('#tl-address');
+  const guided = $('#tl-guided'), choice = $('#tl-choice'), action = $('#tl-action'),
+    password = $('#tl-password'), apply = $('#tl-apply');
+  let boxes = [], down, target, image, host, pending;
   const tab = crypto.randomUUID(), events = [];
   let mode = 'idle', pointer = null, seen = 0, start, finish, saved = [], count = 0;
   const full = () => count + events.length >= 19900 || performance.now() - start >= 3599000;
@@ -39,7 +51,11 @@ function mountTouchloop() {
     status.textContent = message;
     const active = mode !== 'idle';
     box.toggleAttribute('data-active', active);
-    url.disabled = active;
+    url.disabled = guided.disabled = active;
+    if (!active) {
+      boxes = [];
+      paint();
+    }
     record.hidden = active;
     stop.hidden = !['recording', 'playing'].includes(mode);
     save.hidden = mode !== 'recording';
@@ -51,7 +67,7 @@ function mountTouchloop() {
     if (!result) return;
     saved = result.items;
     tapes.replaceChildren(...saved.map(t => new Option(
-      new URL(t.url).hostname + ' · ' + new Date(t.created * 1000).toLocaleString(), t.id)));
+      (t.guided ? '▣ ' : '') + new URL(t.url).hostname + ' · ' + new Date(t.created * 1000).toLocaleString(), t.id)));
     if (!saved.length) tapes.add(new Option('No recordings', ''));
     if (selected) tapes.value = selected;
     controls(mode, status.textContent);
@@ -82,12 +98,14 @@ function mountTouchloop() {
     if (mode !== 'idle') return;
     events.length = 0;
     count = seen = 0;
+    boxes = [];
+    image = down = null;
     pointer = finish = null;
     canvas.hidden = true;
     empty.hidden = false;
     controls('loading', 'Opening…');
     try {
-      if (!await request(op, {url:url.value, id:tapes.value, speed:Number(speed.value)})) return;
+      if (!await request(op, {url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
       start = performance.now();
       controls(op === 'record' ? 'recording' : 'playing', 'Connecting…');
       while (box.isConnected) {
@@ -98,12 +116,17 @@ function mountTouchloop() {
           const img = new Image();
           img.src = 'data:image/jpeg;base64,' + data.image;
           await img.decode();
-          canvas.getContext('2d').drawImage(img, 0, 0, 390, 844);
+          image = img;
           canvas.hidden = false;
           empty.hidden = true;
-          address.textContent = data.host || 'Loading…';
+
           seen = data.serial;
         }
+        host = data.host;
+        address.textContent = host || 'Loading…';
+        boxes = data.boxes || [];
+        if (data.image || guided.checked) paint();
+        if (data.notice) toast(data.notice);
         if (data.mode === 'finished' || data.mode === 'interrupted') {
           finish = data.mode;
           break;
@@ -112,7 +135,7 @@ function mountTouchloop() {
         if (op === 'record' && full()) {
           if (pointer !== null) {
             pointer = null;
-            events.push({type:'touchCancel', ms:Math.min(3600000, Math.round(performance.now()-start))});
+            if (!guided.checked) events.push({type:'touchCancel', ms:Math.min(3600000, Math.round(performance.now()-start))});
           }
           status.textContent = 'Limit reached · Save now';
         } else {
@@ -139,7 +162,12 @@ function mountTouchloop() {
   };
   play.onclick = () => {
     const tape = saved.find(t => t.id === tapes.value);
-    if (tape && confirm('Repeat real actions on ' + tape.url + '?')) {
+    const fills = (tape?.fills || []).map(k => ({
+      email:'generated test email', mail:'connected mailbox address', password:'saved vault password'
+    })[k]);
+    const note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
+    if (tape && confirm('Repeat real actions on ' + tape.url + '?' + note)) {
+      guided.checked = !!tape.guided;
       url.value = tape.url;
       run('play');
     }
@@ -149,6 +177,83 @@ function mountTouchloop() {
     try { await request('delete', {id:tapes.value}); await list(); }
     catch (e) { toast(e.message); }
   };
+  function paint() {
+    if (!image) return;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0, 390, 844);
+    for (const b of boxes) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(b.x,b.y,b.w,b.h);
+      ctx.strokeStyle = b.kind === 'button' ? '#7143ff' : '#008878';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(b.x,b.y,b.w,b.h);
+    }
+  }
+  guided.onchange = () => {
+    address.textContent = guided.checked ? 'Tap outlines · Swipe to scroll' : 'Free gestures';
+  };
+  function choose(b) {
+    target = b;
+    $('#tl-target').textContent = b.name;
+    $('#tl-origin').textContent = 'On ' + host;
+    action.replaceChildren();
+    const option = (key, label) => action.add(new Option(label, key));
+    if (b.kind === 'button') {
+      option('click','Button · Click');
+      option('next','Continue / Next');
+      option('submit','Submit form');
+      option('toggle','Toggle / Checkbox');
+      if (b.type === 'submit') action.value = 'submit';
+      if (['checkbox','radio','switch'].includes(b.type)) action.value = 'toggle';
+    } else if (b.kind === 'select') {
+      for (const item of b.options) {
+        if (!item.disabled) option('option-' + item.index, 'Select · ' + item.label);
+      }
+    } else {
+      if (b.email) {
+        option('email','Email · Generate @relay.test');
+        if (S.mail) option('mail','Email · Connected Mail.tm inbox');
+      }
+      if (b.password) option('password','Password · From vault');
+      option('focus','Field · Focus only');
+      if (!b.password && b.type !== 'email') action.value = 'focus';
+    }
+    password.replaceChildren(...Object.entries(S.vault).map(([id,name]) => new Option(name,id)));
+    action.onchange();
+    choice.showModal();
+  }
+  action.onchange = () => {
+    const key = action.value;
+    $('#tl-password-label').hidden = key !== 'password';
+    $('#tl-warning').textContent = ({
+      password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
+      email:'One fresh test address per run. Delivery requires a test mail route.',
+      mail:'This site will receive ' + (S.mail?.address || '') + '.',
+      focus:'Focuses this field without entering text.'
+    })[key] || 'Apply performs this action on the live site.';
+    apply.disabled = !key || (key === 'password' && !password.value);
+  };
+  $('#tl-cancel').onclick = () => choice.close();
+  apply.onclick = () => {
+    if (mode !== 'recording' || finish || full()) return choice.close();
+    const item = {type:'control', id:target.id, action:action.value,
+      ms:Math.round(performance.now()-start)};
+    if (item.action === 'password') item.vault = password.value;
+    if (item.action.startsWith('option-')) {
+      item.index = Number(item.action.slice(7));
+      item.action = 'select';
+    }
+    events.push(item);
+    choice.close();
+  };
+  function position(e) {
+    const r = canvas.getBoundingClientRect();
+    return {x:(e.clientX-r.left)*390/r.width, y:(e.clientY-r.top)*844/r.height};
+  }
+  function hit(p) {
+    return boxes.find(b=>p.x>=b.x && p.x<b.x+b.w && p.y>=b.y && p.y<b.y+b.h);
+  }
   function add(type, e) {
     if (full()) {
       if (type === 'touchEnd' || type === 'touchCancel')
@@ -165,16 +270,40 @@ function mountTouchloop() {
   }
   canvas.onpointerdown = e => {
     if (mode !== 'recording' || finish || full() || pointer !== null) return;
+    pending = null;
     pointer = e.pointerId;
     canvas.setPointerCapture(pointer);
     save.disabled = true;
-    add('touchStart',e);
+    if (guided.checked) {
+      const p = position(e);
+      down = {first:p, last:p, id:hit(p)?.id, moved:false};
+    } else add('touchStart',e);
   };
-  canvas.onpointermove = e => { if (pointer === e.pointerId) add('touchMove',e); };
+  canvas.onpointermove = e => {
+    if (pointer !== e.pointerId) return;
+    if (!guided.checked) return add('touchMove',e);
+    const p = position(e);
+    if (!down.moved && Math.hypot(p.x-down.first.x,p.y-down.first.y)<9) return;
+    down.moved = true;
+    if (!full()) events.push({type:'wheel',x:down.first.x,y:down.first.y,
+      dx:down.last.x-p.x,dy:down.last.y-p.y,ms:Math.round(performance.now()-start)});
+    down.last = p;
+  };
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => {
     if (pointer !== e.pointerId) return;
     pointer = null;
+    if (guided.checked) {
+      const b = hit(position(e));
+      if (e.type === 'pointerup' && !down.moved && b && b.id === down.id) pending = b;
+      down = null;
+      return;
+    }
     add(e.type === 'pointerup' ? 'touchEnd' : 'touchCancel',e);
+  };
+  // Wait for the synthesized click so the original tap cannot activate the dialog.
+  canvas.onclick = () => {
+    if (pending && mode === 'recording' && !finish) choose(pending);
+    pending = null;
   };
   canvas.oncontextmenu = e => e.preventDefault();
   canvas.onwheel = e => {

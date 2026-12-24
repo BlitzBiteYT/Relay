@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, Error
 
+from controls import Controls, control_event
 from engine import check
 from store import uid
 
@@ -137,7 +138,7 @@ class Touchloop:
         finally:
             self.__init__()
 
-    async def start(self, owner, url, tape=None, speed=1):
+    async def start(self, owner, url, tape=None, speed=1, *, guided=False, data=None):
         check(not self.owner, "Stop the active recorder first.")
         check(speed in (0.5, 1, 2))
         self.url = start_url(url)
@@ -150,6 +151,8 @@ class Touchloop:
         self.scroll_pending = False
         try:
             self.page = await open_page(self.stack, self.url)
+            self.guided = tape.get("guided", False) if tape else guided
+            self.controls = Controls(self.page, data) if self.guided else None
             self.cdp = await self.page.context.new_cdp_session(self.page)
             self.cdp.on("Page.screencastFrame", self.capture)
             await self.cdp.send("Page.startScreencast", dict(format="jpeg", quality=80))
@@ -170,6 +173,10 @@ class Touchloop:
 
     async def apply(self, event):
         kind = event["type"]
+        if kind == "control":
+            await self.controls.apply(event)
+            return
+        check(not self.guided or kind == "wheel", "Choose an outlined control.")
         if kind == "wheel":
             await self.page.mouse.move(event["x"], event["y"])
             await self.page.mouse.wheel(event["dx"], event["dy"])
@@ -214,24 +221,36 @@ class Touchloop:
     async def tick(self, batch, seen):
         self.last = time.monotonic()
         check(isinstance(batch, list) and len(batch) <= 80)
+        notice = ""
         if batch:
             check(self.mode == "recording")
             check(len(self.events) + len(batch) <= LIMIT, "Recording full. Save now.")
             for raw in batch:
-                event = gesture(raw)
+                if self.guided and raw["type"] == "control":
+                    event = control_event(raw)
+                    event["ms"] = number(raw["ms"], 0, 3600000)
+                else:
+                    event = gesture(raw)
                 if self.events and self.events[-1]["type"] == "scroll":
                     self.events[-1]["ms"] = min(self.events[-1]["ms"], event["ms"])
                 check(not self.events or event["ms"] >= self.events[-1]["ms"])
-                check(event["type"] == "wheel" or (event["type"] == "touchStart") != self.touching)
+                check(event["type"] in ("control", "wheel") or (event["type"] == "touchStart") != self.touching)
                 event["url"] = self.page.url
-                await self.apply(event)
+                try:
+                    await self.apply(event)
+                except (ValueError, Error):
+                    if not self.guided:
+                        raise
+                    notice = "Control unavailable or changed. Select it again."
+                    break
                 self.events.append(event)
                 if event["type"] in ("wheel", "touchMove"):
                     self.scroll_pending = True
                 self.motion = time.monotonic()
         elif self.scroll_pending and self.last - self.motion > 0.55:
             await self.scroll_checkpoint()
-        return dict(mode=self.mode, serial=self.serial, count=len(self.events),
+        boxes = await self.controls.boxes() if self.guided else []
+        return dict(mode=self.mode, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
                     image=self.frame if seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)
 
@@ -241,7 +260,7 @@ class Touchloop:
         tapes = db.data.setdefault("recordings", {})
         check(len(tapes) < 40, "Delete a recording to make space.")
         key = uid()
-        tapes[key] = dict(url=self.url, events=self.events, created=time.time())
+        tapes[key] = dict(url=self.url, guided=self.guided, events=self.events, created=time.time())
         try:
             db.save()
         except Exception:

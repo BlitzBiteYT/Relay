@@ -36,9 +36,16 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(res.status_code, 400)
 
     async def test_private_mobile_record_and_replay(self):
+        await self.exercise(False)
+
+    async def test_outlined_controls(self):
+        await self.exercise(True)
+
+    async def exercise(self, guided):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
             db = Store(temp)
             db.unlock(PHRASE, True)
+            secret = db.data["vault"]["default"]["secret"]
             db.db.close()
             sock.bind(("127.0.0.1", 0))
             url = f"http://127.0.0.1:{sock.getsockname()[1]}/#studio"
@@ -56,7 +63,12 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                     async def fixture(stack, target):
                         site = await browser.new_page(viewport=dict(width=390, height=844), has_touch=True)
                         pages.append(site)
-                        await site.route("**/*", lambda r: r.fulfill(content_type="text/html", body="""
+                        form = """
+                            <style>body{margin:0}input,button{box-sizing:border-box;width:100%;height:100px;display:block}</style>
+                            <input id="email" type="email"><input id="pw" type="password">
+                            <button id="go" onclick="window.done=true">Continue</button>
+                            <div style="height:200px" onclick="window.missed=true">Background</div>"""
+                        await site.route("**/*", lambda r: r.fulfill(content_type="text/html", body=form if guided else """
                             <style>body{margin:0;height:3600px}button{width:100%;height:200px}</style>
                             <button onclick="this.textContent='Tapped'">Tap</button>"""))
                         await site.goto(target)
@@ -76,10 +88,60 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(await page.evaluate("document.documentElement.scrollWidth"), width)
                     with patch("touchloop.open_page", fixture):
                         await page.fill("#touchloop input", "test.example")
+                        if guided:
+                            await page.check("#tl-guided")
                         await page.click("#tl-record")
                         await page.wait_for_selector("canvas:visible")
                         rect = await page.locator("canvas").bounding_box()
                         x, y = rect["x"] + rect["width"]/2, rect["y"]
+                        if guided:
+                            async def tap(at):
+                                await page.touchscreen.tap(x, y+at*rect["height"]/844)
+
+                            async def assign(at, value):
+                                await tap(at)
+                                await page.wait_for_selector("#tl-choice:visible")
+                                await page.select_option("#tl-action", value)
+                                await page.click("#tl-apply")
+
+                            await tap(370)
+                            await page.wait_for_timeout(200)
+                            self.assertFalse(await page.is_visible("#tl-choice"))
+                            self.assertFalse(await pages[0].evaluate("!!window.missed"))
+                            await tap(250)
+                            await page.click("#tl-cancel")
+                            self.assertFalse(await pages[0].evaluate("!!window.done"))
+                            # A control that changes while the prompt is open cannot receive the password.
+                            await tap(150)
+                            await page.wait_for_selector("#tl-choice:visible")
+                            await pages[0].eval_on_selector("#pw", "el => el.type = 'text'")
+                            await page.click("#tl-apply")
+                            await page.get_by_text("Control unavailable or changed.", exact=False).wait_for()
+                            self.assertEqual(await pages[0].input_value("#pw"), "")
+                            await pages[0].eval_on_selector("#pw", "el => el.type = 'password'")
+                            await assign(50, "email")
+                            await pages[0].wait_for_function("document.querySelector('#email').value.length>0",timeout=3000)
+                            email = await pages[0].input_value("#email")
+                            self.assertTrue(email.endswith("@relay.test"))
+                            await assign(150, "password")
+                            await pages[0].wait_for_function("document.querySelector('#pw').value.length>0",timeout=3000)
+                            self.assertEqual(await pages[0].input_value("#pw"), secret)
+                            self.assertNotIn(secret, await page.content())
+                            await assign(250, "next")
+                            await pages[0].wait_for_function("window.done",timeout=3000)
+                            await page.click("#tl-save")
+                            await page.wait_for_selector("#tl-play:enabled")
+                            await page.click("#tl-play")
+                            await page.get_by_text("Replay finished").wait_for(timeout=15000)
+                            self.assertTrue(await pages[1].evaluate("window.done"))
+                            self.assertEqual(await pages[1].input_value("#pw"), secret)
+                            self.assertNotEqual(await pages[1].input_value("#email"), email)
+                            records = str(app.state.engine.data["recordings"])
+                            self.assertNotIn(secret, records)
+                            self.assertNotIn(email, records)
+                            self.assertFalse(errors)
+                            await browser.close()
+                            return
                         await page.touchscreen.tap(x, y + 40)
                         await pages[0].get_by_text("Tapped").wait_for(timeout=4000)
                         await page.mouse.move(x, y + rect["height"]*.85)

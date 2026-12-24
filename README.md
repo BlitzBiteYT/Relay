@@ -13,6 +13,18 @@ Unlock the private workspace and open **Live recorder** at `/#studio`. Finish an
 3. **Save** stores gestures, URLs, scroll positions and timings in the encrypted vault. Screenshots, typed text and the browser profile are excluded. URLs can contain secrets, so avoid sensitive pages. **Stop** discards the session. Leaving the recorder also discards unsaved gestures.
 4. Select a recording, choose 0.5×, 1× or 2× and press **Replay**. Confirm only when safe. Playback repeats real actions, including submissions. **Stop** interrupts playback, and **×** deletes the selected recording.
 
+### Outline controls mode
+
+[Outlined controls](previews/outline.png) · [Password prompt](previews/choice.png)
+
+In **Live recorder**, check **Outline controls** before pressing **Record**. Green outlines mark fields and dropdowns. Purple outlines mark buttons, links and toggles. Tap an outline to choose an action. **Cancel** leaves the page untouched. Swipes scroll and taps outside the outlines do nothing.
+
+- **Email** generates one fresh `@relay.test` address per recording or replay. Repeated email steps use the same address within that run. Test mail needs your own routing. If you have connected Mail.tm, you can also choose its existing address.
+- **Password** fills a password input with the test password you select from **Secure vault**. This sends the password to the displayed site. Use dedicated test credentials only. The recording references the vault entry and the recorder never uses the workspace unlock phrase.
+- **Focus only** focuses a field. For a dropdown, choose an option. For a button, classify the click as a normal click, Next, Submit or Toggle. Each performs one click.
+
+The mode checks visible controls on the main document of the initial loaded HTTPS origin. Embedded frames, shadow DOM, canvas controls and some custom widgets are unsupported. Changes to the URL, control identity or options can interrupt replay. The recorder never falls back to a coordinate tap in this mode. Leave the switch off for free gestures.
+
 Coordinate replay depends on layout, navigation, timing and the initial state. The view supports one tab. Popups, typing, native pickers and multi-touch gestures are unsupported. A changed URL may interrupt playback. Each recording allows up to one hour and 20,000 events. The vault holds up to 40 recordings. The private recorder uses a loopback-only CONNECT proxy for public HTTPS destinations on port 443. If configured, an unauthenticated HTTP proxy from `HTTPS_PROXY` or `https_proxy` handles upstream connections and must enforce public-only destinations.
 
 The demo remains offline. Recording on a synthetic workflow card still edits its test steps. Those steps and private gesture recordings are separate.
