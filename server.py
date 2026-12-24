@@ -182,7 +182,7 @@ def create_app(root, demo=False):
                                             if e.get("action") == "copyReport"],
                                    fills=sorted({e["action"] for e in v["events"]
                                                  if e["type"] == "control" and
-                                                 e["action"] in ("email", "mail", "password", "freshDuck")}))
+                                                 e["action"] in ("email", "mail", "password", "freshDuck", "duckCode")}))
                               for k, v in reversed(tapes.items())]}
         if op == "delete":
             check(not recorder.owner and x["id"] in tapes)

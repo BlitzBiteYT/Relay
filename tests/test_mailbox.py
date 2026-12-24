@@ -158,3 +158,54 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
         self.responses["/resolve"] = 503, {}
         self.assertFalse(await duckmail_permission(url))
         self.assertFalse(await duckmail_permission("http://stage.example/"))
+
+
+class DuckCodeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_delayed_message(self):
+        from services import wait_duckmail_code
+        mail = {"address": "run@example.test"}
+        row = dict(id="1", sender="verify@site.test", subject="012345 is your verification code")
+        unrelated = dict(row, sender="verify@other.site.test")
+        with patch("services.read_inbox", side_effect=[
+                {"messages": [unrelated]}, {"messages": [unrelated, row]},
+                {"text": "Your verification code is 012345. Expires in 10 minutes."}]) as read, \
+                patch("services.asyncio.sleep") as sleep:
+            self.assertEqual(await wait_duckmail_code(mail, "site.test"), "012345")
+            sleep.assert_awaited_once()
+            read.assert_awaited_with(mail, "1")
+
+    async def test_ambiguous_or_unavailable(self):
+        from services import wait_duckmail_code
+        row = dict(id="1", sender="verify@site.test", subject="Verification code")
+        for replies in ([{"messages": [row, row]}], [ValueError("offline")],
+                        [{"messages": [row]}, {"text": "Code: 123456 or code: 876543"}],
+                        [{"messages": [row]}, {"text": "Invoice 123456"}]):
+            with patch("services.read_inbox", side_effect=replies):
+                self.assertIsNone(await wait_duckmail_code({}, "site.test"))
+
+    async def test_inbox_scope_and_stop(self):
+        from touchloop import Touchloop
+        recorder = Touchloop()
+        mail = {"address": "run@example.test"}
+        recorder.controls = Mock(run_mail=mail, current_mail={"address": "connected@example.test"})
+        event = dict(action="duckCode", url="https://site.test/")
+        with patch("touchloop.wait_duckmail_code") as lookup:
+            recorder.pause_for_code(event)
+            lookup.assert_not_called()
+            recorder.controls.current_mail = mail
+            recorder.pause_for_code(event)
+            task = recorder.code_lookup
+            await recorder.close()
+            self.assertTrue(task.cancelled())
+            lookup.assert_called_once_with(mail, "site.test")
+
+    async def test_manual_challenge_prevents_stale_code_reuse(self):
+        from touchloop import Touchloop
+        recorder = Touchloop()
+        mail = {"address": "run@example.test"}
+        recorder.controls = Mock(run_mail=mail, current_mail=mail)
+        with patch("touchloop.wait_duckmail_code") as lookup:
+            recorder.pause_for_code(dict(action="promptCode", url="https://site.test/"))
+            recorder.pause_for_code(dict(action="duckCode", url="https://site.test/"))
+            lookup.assert_not_called()
+            self.assertEqual(recorder.mode, "code")

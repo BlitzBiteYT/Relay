@@ -327,6 +327,8 @@ function mountTouchloop() {
           break;
         }
         count = data.count;
+        if (mode === 'code') status.textContent = data.lookingForCode
+          ? 'Checking DuckMail for a code…' : 'Enter a fresh verification code';
         if (mode === 'code' && data.notice) enter.disabled = false;
         if (mode === 'manual' || mode === 'code') {
           await new Promise(resolve => setTimeout(resolve, events.length ? 0 : 20));
@@ -370,7 +372,7 @@ function mountTouchloop() {
     if (actions.includes('mail') && !S.mail?.address)
       return toast('Connect an inbox under Inboxes before replaying.');
     const fills = [...new Set(actions.map(k => useMailbox && k === 'email' ? 'mail' : k))].map(k => ({
-      freshDuck:'new DuckMail inbox for this run', email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
+      duckCode:connectedOnly ? 'manually entered code' : 'verification code from fresh DuckMail (may submit immediately)', freshDuck:'new DuckMail inbox for this run', email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
     let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
     if (tape?.reports?.length) note += '\nEach Copy report pauses for your review before sending.';
@@ -428,7 +430,10 @@ function mountTouchloop() {
         option('email','Test only · @relay.test');
         option('freshDuck','Email · Fresh DuckMail each run');
       }
-      if (['text','number','tel'].includes(b.type)) option('promptCode','Verification code · Ask me each run');
+      if (['text','number','tel'].includes(b.type)) {
+        option('promptCode','Verification code · Ask me each run');
+        option('duckCode','Verification code · Auto-fill from fresh DuckMail');
+      }
       if (b.password) option('password','Password · From vault');
       option('focus','Field · Focus only');
       if (!b.password && b.type !== 'email') action.value = 'focus';
@@ -450,6 +455,7 @@ function mountTouchloop() {
       email:'This address has no public inbox. ' + (S.mail ? 'Choose the connected inbox to receive mail.' : 'Connect an inbox under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',
+      duckCode:'After Fresh DuckMail, check for one numeric code from @' + host + ' for up to 60 seconds. Filling may submit immediately. You can also enter it manually.',
       promptCode:'Paste a fresh code from your inbox each time. Relay saves only this step.',
       focus:'Focuses this field without entering text.'
     })[key] || 'Apply performs this action on the live site.';

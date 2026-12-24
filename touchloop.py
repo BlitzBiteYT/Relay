@@ -17,6 +17,7 @@ from controls import CHALLENGE, Controls, InboxError, control_event, reviewable
 from reports import valid_recipient, deliver
 from engine import check
 from store import uid
+from services import wait_duckmail_code
 
 WIDTH, HEIGHT = 390, 844
 DOMAIN = re.compile(r"[a-z0-9.-]+[.][a-z]{2,}")
@@ -128,6 +129,8 @@ class Touchloop:
         self.stack = AsyncExitStack()
         self.owner = self.task = None
         self.controls = None
+        self.code_lookup = None
+        self.run_code_seen = False
         self.inbox_error = ""
         self.last = 0
 
@@ -136,6 +139,7 @@ class Touchloop:
             self.task.cancel()
             with suppress(asyncio.CancelledError):
                 await self.task
+        await self.stop_lookup()
         try:
             await self.stack.aclose()
         finally:
@@ -196,6 +200,25 @@ class Touchloop:
             await self.cdp.send("Input.dispatchTouchEvent", dict(type=kind, touchPoints=points))
             self.touching = down
 
+    async def stop_lookup(self):
+        if self.code_lookup:
+            self.code_lookup.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.code_lookup
+            self.code_lookup = None
+
+    def pause_for_code(self, event):
+        self.code_target = event
+        self.mode = "code"
+        mail = self.controls.run_mail
+        if (event["action"] == "duckCode" and mail and mail is self.controls.current_mail
+                and not self.run_code_seen):
+            # A second challenge must never reuse an earlier message.
+            self.code_lookup = asyncio.create_task(
+                wait_duckmail_code(mail, urlsplit(event["url"]).hostname))
+        if mail and mail is self.controls.current_mail:
+            self.run_code_seen = True
+
     async def play(self, tape, speed):
         start = time.monotonic()
         try:
@@ -204,11 +227,13 @@ class Touchloop:
                 if self.page.url != event["url"]:
                     await self.page.wait_for_url(lambda u: u == event["url"], timeout=6000,
                                                  wait_until="domcontentloaded")
-                if event["type"] == "manual" or event.get("action") == "promptCode":
+                if event["type"] == "manual" or event.get("action") in ("promptCode", "duckCode"):
                     paused = time.monotonic()
                     self.resume.clear()
-                    self.code_target = event if event.get("action") == "promptCode" else None
-                    self.mode = "code" if self.code_target else "manual"
+                    if event["type"] == "manual":
+                        self.mode = "manual"
+                    else:
+                        self.pause_for_code(event)
                     await self.resume.wait()
                     start += time.monotonic() - paused
                 elif event["type"] == "scroll":
@@ -268,6 +293,13 @@ class Touchloop:
                             notice = "Delivery unconfirmed. Check the inbox before retrying."
                     self.mode = "playing" if self.task else "recording"
                     self.resume.set()
+        if self.mode == "code" and not batch and self.code_lookup and self.code_lookup.done():
+            code = self.code_lookup.result()
+            self.code_lookup = None
+            if code:
+                batch = [dict(type="enterCode", value=code)]
+            else:
+                notice = "No unique DuckMail code found. Check the inbox and enter it manually."
         if self.mode == "code" and batch:
             if len(batch) == 1 and batch[0]["type"] == "enterCode":
                 value = batch[0].get("value")
@@ -275,7 +307,8 @@ class Touchloop:
                     notice = "Enter 4–16 letters, digits or hyphens."
                 else:
                     try:
-                        await self.controls.apply(dict(self.code_target, value=value))
+                        await self.stop_lookup()
+                        await self.controls.apply(dict(self.code_target, action="promptCode", value=value))
                     except (ValueError, Error):
                         notice = "Cannot fill the selected field. Check the page before retrying."
                     else:
@@ -322,10 +355,9 @@ class Touchloop:
                 check(not self.events or event["ms"] >= self.events[-1]["ms"])
                 check(event["type"] in ("control", "wheel") or (event["type"] == "touchStart") != self.touching)
                 event["url"] = self.page.url
-                if event.get("action") == "promptCode":
-                    self.code_target = event
+                if event.get("action") in ("promptCode", "duckCode"):
+                    self.pause_for_code(event)
                     self.events.append(event)
-                    self.mode = "code"
                     self.scroll_pending = False
                     break
                 try:
@@ -349,7 +381,7 @@ class Touchloop:
             await self.scroll_checkpoint()
         boxes = await self.controls.boxes() if self.guided and self.mode == "recording" else []
         mail = self.controls.current_mail if self.mode == "code" else None
-        return dict(mode=self.mode, inboxAddress=mail["address"] if mail else None,
+        return dict(mode=self.mode, lookingForCode=self.code_lookup is not None, inboxAddress=mail["address"] if mail else None,
                     review=self.review, boxes=boxes, notice=notice or self.inbox_error, serial=self.serial, count=len(self.events),
                     image=self.frame if seen is not None and seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)

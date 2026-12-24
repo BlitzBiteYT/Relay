@@ -143,7 +143,22 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(create.await_count, 2)
             self.assertEqual([call.args[0] for call in inbox.await_args_list], accounts)
 
-    async def exercise(self, guided, mailbox=None, fresh=False):
+    async def test_duckmail_code_replay(self):
+        codes = {"run0@example.test": "012345", "run1@example.test": "654321"}
+        accounts = [dict(address=address, provider="DuckMail") for address in codes]
+
+        async def inbox(mail, message_id=None):
+            if message_id:
+                return {"text": "Your verification code is " + codes[mail["address"]]}
+            return {"messages": [dict(id="m1", sender="verify@test.example", subject="Welcome")]}
+
+        with patch("controls.site_permission", return_value=True), \
+                patch("controls.create_mailbox", side_effect=accounts), \
+                patch("services.read_inbox", side_effect=inbox), \
+                patch("server.read_inbox", side_effect=inbox):
+            await self.exercise(True, fresh=True, auto=True)
+
+    async def exercise(self, guided, mailbox=None, fresh=False, auto=False):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
             db = Store(temp)
             db.unlock(PHRASE, True)
@@ -285,6 +300,11 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
 
                             await verify(pages[0])
                             async def enter_code(site, value):
+                                if auto:
+                                    await site.wait_for_function("code => document.querySelector('#otp').value === code",
+                                                                 arg=value, timeout=8000)
+                                    await page.wait_for_selector("#tl-code", state="hidden")
+                                    return
                                 if mailbox:
                                     await page.click("#tl-messages button")
                                     await page.wait_for_selector("#tl-messages pre")
@@ -297,7 +317,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                 await page.wait_for_selector("#tl-code", state="hidden")
                                 self.assertEqual(await site.input_value("#otp"), value)
 
-                            await assign(520, "promptCode")
+                            await assign(520, "duckCode" if auto else "promptCode")
                             await enter_code(pages[0], "012345")
                             if mailbox:
                                 await tap(620)
