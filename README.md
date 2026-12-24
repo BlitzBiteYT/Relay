@@ -13,6 +13,14 @@ Unlock the private workspace and open **Live recorder** at `/#studio`. Finish an
 3. **Save** stores gestures, URLs, scroll positions and timings in the encrypted vault. Screenshots, typed text and the browser profile are excluded. URLs can contain secrets, so avoid sensitive pages. **Stop** discards the session. Leaving the recorder also discards unsaved gestures.
 4. Select a recording, choose 0.5×, 1× or 2× and press **Replay**. Confirm only when safe. Playback repeats real actions, including submissions. **Stop** interrupts playback, and **×** deletes the selected recording.
 
+### Repeat a DuckMail recording
+
+Select a saved recording and choose **1 run** through **10 runs** beside the playback speed. Press **Replay** and check the count and destination before confirming. Each run can submit real forms. The count excludes the original recording.
+
+To enable multiple runs, use **Email · Fresh DuckMail each run** for every email field and **Verification code · Auto-fill from fresh DuckMail** for the code field on an opted-in test site. Leave connected inbox reuse unchecked. Each replay starts a new browser session and requests a new inbox when it reaches the email step. Manual checkpoints and code fallback still pause the current run.
+
+**Stop** cancels the remaining runs. An interrupted replay also ends the sequence. Completed runs count recordings that reached the last step, regardless of whether the site accepted the form. The selector resets to one after playback.
+
 ### Single verification field
 
 For an opted-in test site, choose **Email · Fresh DuckMail each run** on the email field. Then select **Verification code · Auto-fill from fresh DuckMail** on a single text, telephone or number input. Save the recording to repeat this on replay. Filling a code may submit the form immediately.
