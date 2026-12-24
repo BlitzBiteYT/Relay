@@ -299,3 +299,30 @@ async def read_inbox(mail, message_id=None):
                                  for m in collection(data)[:15]]}
     except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
         raise ValueError(f"{provider} unavailable. Refresh the inbox to retry.") from None
+
+
+_CODE_LABEL = r"(?:verification code|security code|confirmation code|one[- ]time (?:code|password|passcode)|passcode|OTP|code)"
+_CODE = re.compile(
+    rf"\b{_CODE_LABEL}\b(?:\s+is)?[\s:#–-]*([0-9]{{4,8}})\b"
+    rf"|\b([0-9]{{4,8}})\s+is (?:your |the )?{_CODE_LABEL}\b", re.I)
+
+
+async def wait_duckmail_code(mail, host):
+    """Read only the current test run's inbox. Never guess between messages."""
+    try:
+        async with asyncio.timeout(60):
+            while True:
+                listing = await read_inbox(mail)
+                matches = [m for m in listing["messages"]
+                           if m["sender"].lower().endswith("@" + host.lower())]
+                if matches:
+                    if len(matches) != 1:
+                        return None
+                    message = matches[0]
+                    body = await read_inbox(mail, message["id"])
+                    codes = {a or b for text in (message["subject"], body["text"])
+                             for a, b in _CODE.findall(text)}
+                    return codes.pop() if len(codes) == 1 else None
+                await asyncio.sleep(4)
+    except (TimeoutError, ValueError, KeyError, TypeError, AttributeError):
+        return None
