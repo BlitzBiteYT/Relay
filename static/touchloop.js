@@ -13,7 +13,7 @@ function touchStudio() {
       <canvas width="390" height="844" hidden aria-label="Live website"></canvas>
     </div>
     <div class="tl-mode"><label><input id="tl-guided" type="checkbox"> Outline controls</label>
-      <small id="tl-address">Free gestures</small></div>
+      <button id="tl-manual" hidden>CAPTCHA</button><small id="tl-address">Free gestures</small></div>
     <dialog id="tl-choice">
       <h3 id="tl-target"></h3><p id="tl-origin"></p>
       <label>Control type<select id="tl-action"></select></label>
@@ -46,8 +46,27 @@ function mountTouchloop() {
   const full = () => count + events.length >= 19900 || performance.now() - start >= 3599000;
   const request = (op, fields = {}) => api('touch', {tab, op, ...fields});
 
+  const manual = $('#tl-manual');
+  let pausedAt;
+  function checkpoint() {
+    if (mode !== 'recording' || pointer !== null || finish || full()) return;
+    events.push({type:'manual', ms:Math.round(performance.now()-start)});
+    manual.disabled = save.disabled = true;
+  }
+  manual.onclick = () => {
+    if (mode !== 'manual') return checkpoint();
+    if (pointer === null) {
+      events.push({type:'resume'});
+      manual.disabled = true;
+    }
+  };
   function controls(next, message) {
     mode = next;
+    manual.hidden = !['manual','recording'].includes(mode);
+    manual.disabled = false;
+    manual.textContent = mode === 'manual' ? 'Resume' : 'CAPTCHA';
+    box.toggleAttribute('data-manual', mode === 'manual');
+    status.setAttribute('role', mode === 'manual' ? 'alert' : 'status');
     status.textContent = message;
     const active = mode !== 'idle';
     box.toggleAttribute('data-active', active);
@@ -57,7 +76,7 @@ function mountTouchloop() {
       paint();
     }
     record.hidden = active;
-    stop.hidden = !['recording', 'playing'].includes(mode);
+    stop.hidden = !['recording', 'playing', 'manual'].includes(mode);
     save.hidden = mode !== 'recording';
     save.disabled = pointer !== null || !events.length && !seen;
     tapes.disabled = speed.disabled = play.disabled = del.disabled = active || !tapes.value;
@@ -110,7 +129,7 @@ function mountTouchloop() {
       controls(op === 'record' ? 'recording' : 'playing', 'Connecting…');
       while (box.isConnected) {
         if (finish === 'stop' || (finish && !events.length)) break;
-        const data = await request('tick', {events:events.splice(0, 80), seen});
+        const data = await request('tick', {events:events.splice(0, 80), seen, manual:mode === "manual"});
         if (!data || !box.isConnected) return;
         if (data.image) {
           const img = new Image();
@@ -122,8 +141,18 @@ function mountTouchloop() {
 
           seen = data.serial;
         }
+        if (data.mode === 'manual' && mode !== 'manual') {
+          pausedAt = performance.now();
+          pointer = pending = down = finish = null;
+          events.length = 0;
+          choice.close();
+          controls('manual', 'CAPTCHA · Paused');
+        } else if (mode === 'manual' && data.mode !== 'manual') {
+          start += performance.now() - pausedAt;
+          controls(data.mode, 'Continuing…');
+        }
         host = data.host;
-        address.textContent = host || 'Loading…';
+        address.textContent = mode === 'manual' ? 'Complete verification here. Taps are not saved.' : host || 'Loading…';
         boxes = data.boxes || [];
         if (data.image || guided.checked) paint();
         if (data.notice) toast(data.notice);
@@ -132,7 +161,10 @@ function mountTouchloop() {
           break;
         }
         count = data.count;
-        if (op === 'record' && full()) {
+        if (mode === 'manual') {
+          await new Promise(resolve => setTimeout(resolve, 45));
+          continue;
+        } else if (op === 'record' && full()) {
           if (pointer !== null) {
             pointer = null;
             if (!guided.checked) events.push({type:'touchCancel', ms:Math.min(3600000, Math.round(performance.now()-start))});
@@ -194,6 +226,7 @@ function mountTouchloop() {
     address.textContent = guided.checked ? 'Tap outlines · Swipe to scroll' : 'Free gestures';
   };
   function choose(b) {
+    if (b.kind === 'captcha') return checkpoint();
     target = b;
     $('#tl-target').textContent = b.name;
     $('#tl-origin').textContent = 'On ' + host;
@@ -204,6 +237,7 @@ function mountTouchloop() {
       option('next','Continue / Next');
       option('submit','Submit form');
       option('toggle','Toggle / Checkbox');
+      option('manual','CAPTCHA · Pause for me');
       if (b.type === 'submit') action.value = 'submit';
       if (['checkbox','radio','switch'].includes(b.type)) action.value = 'toggle';
     } else if (b.kind === 'select') {
@@ -230,6 +264,7 @@ function mountTouchloop() {
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
       email:'One fresh test address per run. Delivery requires a test mail route.',
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
+      manual:'Pauses for manual verification. Relay will not record your verification taps.',
       focus:'Focuses this field without entering text.'
     })[key] || 'Apply performs this action on the live site.';
     apply.disabled = !key || (key === 'password' && !password.value);
@@ -237,6 +272,10 @@ function mountTouchloop() {
   $('#tl-cancel').onclick = () => choice.close();
   apply.onclick = () => {
     if (mode !== 'recording' || finish || full()) return choice.close();
+    if (action.value === 'manual') {
+      checkpoint();
+      return choice.close();
+    }
     const item = {type:'control', id:target.id, action:action.value,
       ms:Math.round(performance.now()-start)};
     if (item.action === 'password') item.vault = password.value;
@@ -255,13 +294,13 @@ function mountTouchloop() {
     return boxes.find(b=>p.x>=b.x && p.x<b.x+b.w && p.y>=b.y && p.y<b.y+b.h);
   }
   function add(type, e) {
-    if (full()) {
+    if (mode !== 'manual' && full()) {
       if (type === 'touchEnd' || type === 'touchCancel')
         events.push({type:'touchCancel', ms:Math.min(3600000, Math.round(performance.now()-start))});
       return;
     }
     const rect = canvas.getBoundingClientRect();
-    const item = {type, ms:Math.round(performance.now()-start),
+    const item = {type, ms:mode === 'manual' ? 0 : Math.round(performance.now()-start),
       x: Math.max(0, Math.min(389, (e.clientX - rect.left)*390/rect.width)),
       y: Math.max(0, Math.min(843, (e.clientY - rect.top)*844/rect.height))};
     if (type === 'wheel') Object.assign(item, {dx:e.deltaX, dy:e.deltaY});
@@ -269,19 +308,19 @@ function mountTouchloop() {
     events.push(item);
   }
   canvas.onpointerdown = e => {
-    if (mode !== 'recording' || finish || full() || pointer !== null) return;
+    if ((mode === 'manual' ? manual.disabled : mode !== 'recording') || finish || (mode !== 'manual' && full()) || pointer !== null) return;
     pending = null;
     pointer = e.pointerId;
     canvas.setPointerCapture(pointer);
     save.disabled = true;
-    if (guided.checked) {
+    if (guided.checked && mode !== 'manual') {
       const p = position(e);
       down = {first:p, last:p, id:hit(p)?.id, moved:false};
     } else add('touchStart',e);
   };
   canvas.onpointermove = e => {
     if (pointer !== e.pointerId) return;
-    if (!guided.checked) return add('touchMove',e);
+    if (!guided.checked || mode === 'manual') return add('touchMove',e);
     const p = position(e);
     if (!down.moved && Math.hypot(p.x-down.first.x,p.y-down.first.y)<9) return;
     down.moved = true;
@@ -292,7 +331,7 @@ function mountTouchloop() {
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => {
     if (pointer !== e.pointerId) return;
     pointer = null;
-    if (guided.checked) {
+    if (guided.checked && mode !== 'manual') {
       const b = hit(position(e));
       if (e.type === 'pointerup' && !down.moved && b && b.id === down.id) pending = b;
       down = null;
@@ -307,7 +346,7 @@ function mountTouchloop() {
   };
   canvas.oncontextmenu = e => e.preventDefault();
   canvas.onwheel = e => {
-    if (mode !== 'recording' || finish) return;
+    if ((mode === 'manual' ? manual.disabled : mode !== 'recording') || finish) return;
     e.preventDefault();
     add('wheel',e);
   };

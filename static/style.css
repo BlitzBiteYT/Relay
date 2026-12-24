@@ -1272,3 +1272,7 @@ input[type=checkbox] {
 #touchloop #tl-choice select { width: 100%; margin: 6px 0 14px }
 #tl-choice { overflow-wrap: anywhere; max-width: 420px }
 #tl-warning, #tl-origin { color: var(--sub); font-size: 13px }
+#tl-address { overflow-wrap: anywhere }
+#touchloop[data-manual] .tl-mode label { display: none }
+#touchloop[data-manual] #tl-stage { border: 2px solid var(--brand) }
+#touchloop[data-manual] #tl-manual { background: var(--brand); color: white }

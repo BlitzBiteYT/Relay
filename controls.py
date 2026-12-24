@@ -11,12 +11,27 @@ from engine import check
 
 # No input values are read. On selection, return the actual matching element,
 # never a selector or coordinates supplied by the dashboard.
+CHALLENGE = """el => {
+  if (!el) return false;
+  if (el.closest('.g-recaptcha,.h-captcha,.cf-turnstile,[data-captcha]')) return true;
+  const node = el.closest('iframe,button,input,[role=button],[role=checkbox],label,a');
+  if (!node) return false;
+  return /captcha|turnstile|challenges[.]cloudflare[.]com|verify (you are |you're )?human|not a robot/i.test(
+    [node.id,node.className,node.title,node.getAttribute('aria-label'),node.innerText,
+     node.labels?.[0]?.innerText,node.matches('iframe') && node.src].join(' '));
+}"""
+
 SCAN = """wanted => {
+  const challenge = """ + CHALLENGE + """;
   const selector = 'button, input:not([type=hidden]), textarea, select, a[href], ' +
     '[role=button], [role=link], [role=checkbox], [role=radio], [role=switch], ' +
+    '[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],'+
+    '[aria-pressed],[aria-haspopup],[tabindex="0"][onclick],label[for],iframe,'+
     '[role=combobox], [role=textbox], [contenteditable=true], summary';
   const boxes = [];
   for (const el of document.querySelectorAll(selector)) {
+    if (el.matches('iframe') && !challenge(el)) continue;
+    if (el.matches('label') && !el.control?.matches('input:is([type=checkbox],[type=radio]):enabled')) continue;
     if (el.matches(':disabled, input[type=file]') ||
         el.closest('[inert],[aria-disabled=true]') ||
         !el.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
@@ -41,7 +56,7 @@ SCAN = """wanted => {
     const tag=el.localName, type=el.type || el.getAttribute('role') || tag;
     const field = tag==='textarea'||el.isContentEditable||
       (tag==='input' && ['text','email','password','search','tel','url','number'].includes(type));
-    const kind=tag==='select'?'select':field?'field':'button';
+    const kind=challenge(el)?'captcha':tag==='select'?'select':field?'field':'button';
     const name=(el.getAttribute('aria-label') || el.labels?.[0]?.innerText ||
       el.placeholder || (kind==='button' && el.innerText) || el.name || type).trim().slice(0,80);
     const options=kind==='select'?Array.from(el.options,(o,index)=>({
@@ -52,7 +67,10 @@ SCAN = """wanted => {
       if(key===wanted) return el;
       continue;
     }
-    boxes.push({key,x,y,w:right-x,h:bottom-y,kind,name,type,options,
+    // Keep the original identity for existing recordings.
+    const display = name === type && kind === 'button' && (el.title || el.getAttribute('alt') ||
+      (el.matches('input:is([type=button],[type=submit],[type=reset])') && el.value));
+    boxes.push({key,x,y,w:right-x,h:bottom-y,kind,name:display ? display.slice(0,80) : name,type,options,
       password:tag==='input' && type==='password' && !el.readOnly,
       email:field && !el.readOnly && ['text','email'].includes(type)});
   }

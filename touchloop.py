@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, Error
 
-from controls import Controls, control_event
+from controls import CHALLENGE, Controls, control_event
 from engine import check
 from store import uid
 
@@ -144,6 +144,7 @@ class Touchloop:
         self.url = start_url(url)
         self.owner = owner
         self.mode = "playing" if tape else "recording"
+        self.resume = asyncio.Event()
         self.events = []
         self.frame = ""
         self.serial = 0
@@ -176,7 +177,7 @@ class Touchloop:
         if kind == "control":
             await self.controls.apply(event)
             return
-        check(not self.guided or kind == "wheel", "Choose an outlined control.")
+        check(self.mode == "manual" or not self.guided or kind == "wheel", "Choose an outlined control.")
         if kind == "wheel":
             await self.page.mouse.move(event["x"], event["y"])
             await self.page.mouse.wheel(event["dx"], event["dy"])
@@ -194,7 +195,13 @@ class Touchloop:
                 if self.page.url != event["url"]:
                     await self.page.wait_for_url(lambda u: u == event["url"], timeout=6000,
                                                  wait_until="domcontentloaded")
-                if event["type"] == "scroll":
+                if event["type"] == "manual":
+                    paused = time.monotonic()
+                    self.resume.clear()
+                    self.mode = "manual"
+                    await self.resume.wait()
+                    start += time.monotonic() - paused
+                elif event["type"] == "scroll":
                     await self.page.evaluate(
                         "([x,y]) => window.scrollTo({left:x, top:y, behavior:'instant'})",
                         [event["x"], event["y"]])
@@ -218,14 +225,40 @@ class Touchloop:
                                     1000 * (time.monotonic() - self.motion)))))
         self.scroll_pending = False
 
-    async def tick(self, batch, seen):
+    async def tick(self, batch, seen, manual=False):
         self.last = time.monotonic()
         check(isinstance(batch, list) and len(batch) <= 80)
         notice = ""
+        check(not manual or self.mode == "manual")
+        if self.mode == "manual":
+            # Never persist or replay human verification gestures.
+            if manual:
+                for raw in batch:
+                    if raw["type"] == "resume":
+                        check(not self.touching and raw is batch[-1])
+                        self.mode = "playing" if self.task else "recording"
+                        self.resume.set()
+                        break
+                    event = gesture(raw)
+                    check(event["type"] == "wheel" or (event["type"] == "touchStart") != self.touching)
+                    await self.apply(event)
+            batch = []
         if batch:
             check(self.mode == "recording")
             check(len(self.events) + len(batch) <= LIMIT, "Recording full. Save now.")
             for raw in batch:
+                if raw["type"] == "manual" or (
+                    not self.guided and raw["type"] == "touchStart" and
+                    await self.page.evaluate("p => (" + CHALLENGE + ")(document.elementFromPoint(p.x,p.y))",
+                                             gesture(raw))
+                ):
+                    check(not self.touching)
+                    ms = number(raw["ms"], 0, 3600000)
+                    self.events.append(dict(type="manual", ms=max(ms, self.events[-1]["ms"] if self.events else 0),
+                                            url=self.page.url))
+                    self.scroll_pending = False
+                    self.mode = "manual"
+                    break
                 if self.guided and raw["type"] == "control":
                     event = control_event(raw)
                     event["ms"] = number(raw["ms"], 0, 3600000)
@@ -249,7 +282,7 @@ class Touchloop:
                 self.motion = time.monotonic()
         elif self.scroll_pending and self.last - self.motion > 0.55:
             await self.scroll_checkpoint()
-        boxes = await self.controls.boxes() if self.guided else []
+        boxes = await self.controls.boxes() if self.guided and self.mode == "recording" else []
         return dict(mode=self.mode, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
                     image=self.frame if seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)

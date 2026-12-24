@@ -11,12 +11,35 @@ from playwright.async_api import async_playwright
 
 from server import create_app
 from store import Store
-from touchloop import start_url, public_address
+from touchloop import Touchloop, start_url, public_address
 
 PHRASE = "disposable test unlock only"
 
 
 class RecorderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_free_touch_challenge(self):
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(
+                executable_path=shutil.which("chromium"), chromium_sandbox=True)
+            async def fixture(stack, target):
+                page = await browser.new_page(has_touch=True)
+                await page.set_content('<iframe title="reCAPTCHA"></iframe>')
+                return page
+            recorder = Touchloop()
+            with patch("touchloop.open_page", fixture):
+                await recorder.start("tab", "https://test.example")
+                try:
+                    result = await recorder.tick([
+                        dict(type="touchStart", ms=25, x=50, y=50),
+                        dict(type="touchEnd", ms=40)], 0)
+                    self.assertEqual(result["mode"], "manual")
+                    self.assertEqual(recorder.events, [dict(type="manual", ms=25, url="about:blank")])
+                    await recorder.tick([dict(type="resume")], 0, manual=True)
+                    self.assertEqual(recorder.mode, "recording")
+                finally:
+                    await recorder.close()
+                    await browser.close()
+
     async def test_private_only(self):
         for url in ("http://test.example", "127.0.0.1", "example.org:444",
                     "user:secret@example.org", "example.org/?token=secret"):
@@ -67,6 +90,8 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             <style>body{margin:0}input,button{box-sizing:border-box;width:100%;height:100px;display:block}</style>
                             <input id="email" type="email"><input id="pw" type="password">
                             <button id="go" onclick="window.done=true">Continue</button>
+                            <div role="menuitem" style="height:70px" onclick="window.menu=true">Menu</div>
+                            <button aria-label="CAPTCHA" onclick="window.verified=true">Human check</button>
                             <div style="height:200px" onclick="window.missed=true">Background</div>"""
                         await site.route("**/*", lambda r: r.fulfill(content_type="text/html", body=form if guided else """
                             <style>body{margin:0;height:3600px}button{width:100%;height:200px}</style>
@@ -96,6 +121,8 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                         x, y = rect["x"] + rect["width"]/2, rect["y"]
                         if guided:
                             async def tap(at):
+                                rect = await page.locator("canvas").bounding_box()
+                                x, y = rect["x"] + rect["width"]/2, rect["y"]
                                 await page.touchscreen.tap(x, y+at*rect["height"]/844)
 
                             async def assign(at, value):
@@ -104,7 +131,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                 await page.select_option("#tl-action", value)
                                 await page.click("#tl-apply")
 
-                            await tap(370)
+                            await tap(550)
                             await page.wait_for_timeout(200)
                             self.assertFalse(await page.is_visible("#tl-choice"))
                             self.assertFalse(await pages[0].evaluate("!!window.missed"))
@@ -127,15 +154,34 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await pages[0].wait_for_function("document.querySelector('#pw').value.length>0",timeout=3000)
                             self.assertEqual(await pages[0].input_value("#pw"), secret)
                             self.assertNotIn(secret, await page.content())
+                            await assign(335, "click")
+                            await pages[0].wait_for_function("window.menu")
+                            await tap(420)
+
+                            async def verify(site):
+                                await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=15000)
+                                self.assertFalse(await site.evaluate("!!window.verified || !!window.done"))
+                                await tap(420)
+                                await site.wait_for_function("window.verified", timeout=3000)
+                                await page.click("#tl-manual")
+                                await page.get_by_text("CAPTCHA · Paused").wait_for(state="hidden")
+
+                            await verify(pages[0])
                             await assign(250, "next")
                             await pages[0].wait_for_function("window.done",timeout=3000)
                             await page.click("#tl-save")
                             await page.wait_for_selector("#tl-play:enabled")
                             await page.click("#tl-play")
+                            await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=15000)
+                            await verify(pages[1])
+                            self.assertTrue(await pages[1].evaluate("window.menu"))
                             await page.get_by_text("Replay finished").wait_for(timeout=15000)
                             self.assertTrue(await pages[1].evaluate("window.done"))
                             self.assertEqual(await pages[1].input_value("#pw"), secret)
                             self.assertNotEqual(await pages[1].input_value("#email"), email)
+                            tape = next(iter(app.state.engine.data["touchloop"].values()))
+                            self.assertEqual([e["type"] for e in tape["events"]],
+                                             ["control","control","control","manual","control"])
                             records = str(app.state.engine.data["touchloop"])
                             self.assertNotIn(secret, records)
                             self.assertNotIn(email, records)

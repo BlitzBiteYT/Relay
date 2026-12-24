@@ -13,6 +13,12 @@ Unlock the private workspace and open **Live recorder** at `/#studio`. Finish an
 3. **Save** stores gestures, URLs, scroll positions and timings in the encrypted vault. Screenshots, typed text and the browser profile are excluded. URLs can contain secrets, so avoid sensitive pages. **Stop** discards the session. Leaving the recorder also discards unsaved gestures.
 4. Select a recording, choose 0.5×, 1× or 2× and press **Replay**. Confirm only when safe. Playback repeats real actions, including submissions. **Stop** interrupts playback, and **×** deletes the selected recording.
 
+### Manual CAPTCHA checkpoints
+
+Tap a recognized CAPTCHA to pause. When **CAPTCHA · Paused** appears, complete the challenge yourself in the live preview and press **Resume**. Relay saves a checkpoint and excludes taps and swipes made during the pause. Replay waits at that checkpoint for you to complete verification again. The alert appears inside the open dashboard.
+
+Detection uses visible controls and common widget identifiers. For a custom challenge, press **CAPTCHA** before interacting or assign **CAPTCHA · Pause for me** to an outlined button. Add checkpoints by recording a new run. Existing recordings are unchanged.
+
 ### Outline controls mode
 
 [Outlined controls](previews/outline.png) · [Password prompt](previews/choice.png)

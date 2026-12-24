@@ -184,7 +184,7 @@ def create_app(root, demo=False):
             return {}
         check(recorder.owner == owner, "Recorder session ended.")
         if op == "tick":
-            return await recorder.tick(x["events"], x["seen"])
+            return await recorder.tick(x["events"], x["seen"], x.get("manual") is True)
         check(op in ("save", "stop"))
         if op == "save":
             await recorder.scroll_checkpoint()
