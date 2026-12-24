@@ -57,6 +57,26 @@ OAUTH = "https://github.com/login/"
 HEAD = {"Accept": "application/json"}
 
 
+async def create_mailbox(provider, password):
+    api = mail_api(provider)
+    async with httpx.AsyncClient(timeout=12) as client:
+        domains = await public_domains(client, provider)
+        check(domains, f"{provider} has no public domains available. Choose another provider or connect an existing inbox.")
+        domain = domains[0]
+        credentials = {
+            "address": secrets.token_hex(10) + "@" + domain,
+            "password": password,
+        }
+        try:
+            response = await client.post(api + "/accounts", json=credentials)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise ValueError(f"{provider} returned HTTP {exc.response.status_code}. Check availability or select another provider.") from None
+        except httpx.HTTPError:
+            raise ValueError(f"{provider} did not confirm creation. Check the provider before retrying.") from None
+    return dict(**credentials, provider=provider, status="Waiting for mail", used=0, paused=True)
+
+
 class Providers:
     def __init__(self, store):
         self.store = store
@@ -105,31 +125,13 @@ class Providers:
         self.listen()
 
     async def mailbox(self, password, provider="Mail.tm"):
-        api = mail_api(provider)
         check(not self.store.data["mail"], "One mailbox is already connected.")
         check(
             isinstance(password, str) and 16 <= len(password) <= 128,
             "Choose a separate inbox password of 16+ characters.",
         )
-        async with httpx.AsyncClient(timeout=12) as client:
-            domains = await public_domains(client, provider)
-            check(domains, f"{provider} has no public domains available. Choose another provider or connect an existing inbox.")
-            domain = domains[0]
-            credentials = {
-                "address": secrets.token_hex(10) + "@" + domain,
-                "password": password,
-            }
-            try:
-                response = await client.post(api + "/accounts", json=credentials)
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise ValueError(f"{provider} returned HTTP {exc.response.status_code}. Check availability or select another provider.") from None
-            except httpx.HTTPError:
-                raise ValueError(f"{provider} did not confirm creation. Check the provider before retrying.") from None
-            self.store.data["mail"] = dict(
-                **credentials, provider=provider, status="Waiting for mail", used=0, paused=True
-            )
-            self.store.save()
+        self.store.data["mail"] = await create_mailbox(provider, password)
+        self.store.save()
         self.listen()
 
     def listen(self):
@@ -149,7 +151,7 @@ class Providers:
                 token = resp.json()["token"]
                 while True:
                     resp = await client.get(
-                        api + "/me", headers={"Authorization": "Bearer " + token}
+                        api + ("/messages" if provider == "DuckMail" else "/me"), headers={"Authorization": "Bearer " + token}
                     )
                     if resp.status_code == 429:
                         await asyncio.sleep(
@@ -157,6 +159,16 @@ class Providers:
                         )
                         continue
                     resp.raise_for_status()
+                    if provider == "DuckMail":
+                        rows = collection(resp.json())
+                        newest = rows[0]["id"] if rows else None
+                        if newest != m.get("latestMessage"):
+                            m["latestMessage"] = newest
+                            if newest:
+                                m.update(status="New inbox activity · check DuckMail", paused=True)
+                            self.store.save()
+                        await asyncio.sleep(15)
+                        continue
                     used = resp.json().get("used", m["used"])
                     if used != m["used"]:
                         if used > m["used"]:

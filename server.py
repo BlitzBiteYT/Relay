@@ -181,7 +181,7 @@ def create_app(root, demo=False):
                                             if e.get("action") == "copyReport"],
                                    fills=sorted({e["action"] for e in v["events"]
                                                  if e["type"] == "control" and
-                                                 e["action"] in ("email", "mail", "password")}))
+                                                 e["action"] in ("email", "mail", "password", "freshDuck")}))
                               for k, v in reversed(tapes.items())]}
         if op == "delete":
             check(not recorder.owner and x["id"] in tapes)
@@ -201,7 +201,7 @@ def create_app(root, demo=False):
         check(recorder.owner == owner, "Recorder session ended.")
         if op == "inbox":
             check(recorder.mode == "code", "Inbox is available during code entry only.")
-            return await read_inbox(db.data.get("mail"), x.get("message"))
+            return await read_inbox(recorder.controls.current_mail, x.get("message"))
         if op == "frames":
             # Bind to this specific run, even if the same tab starts another one.
             page = recorder.page

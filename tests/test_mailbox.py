@@ -75,3 +75,16 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "Unknown inbox provider"):
             await self.provider.mailbox("fixture-only-password", "https://example.test")
         self.assertEqual(self.paths, [])
+
+    async def test_fresh_inbox_requires_opt_in(self):
+        from unittest.mock import AsyncMock
+        from controls import Controls, InboxError
+        page = Mock(url="https://fixture.example/signup")
+        element = Mock(dispose=AsyncMock())
+        page.evaluate_handle = AsyncMock(return_value=element)
+        controls = Controls(page, {})
+        controls.scan = AsyncMock(return_value={"x": ("key", {"email": True})})
+        with patch("controls.site_permission", return_value=False), patch("controls.create_mailbox") as create:
+            with self.assertRaises(InboxError):
+                await controls.apply(dict(id="x", action="freshDuck", url=page.url))
+            create.assert_not_called()

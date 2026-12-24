@@ -129,16 +129,16 @@ function mountTouchloop() {
     }
   }
   refresh.onclick = () => readMail();
-  function controls(next, message) {
+  function controls(next, message, inboxAddress) {
     if (next !== 'review' && review.open) {
       review.close();
       draftText.value = '';
     }
     ++inboxVersion;
     messages.replaceChildren();
-    inbox.hidden = next !== 'code' || !S.mail;
+    inbox.hidden = next !== 'code' || !inboxAddress;
     if (!inbox.hidden) {
-      $('#tl-mailbox').textContent = S.mail.address;
+      $('#tl-mailbox').textContent = inboxAddress;
       readMail();
     }
     code.hidden = enter.hidden = next !== 'code';
@@ -288,7 +288,7 @@ function mountTouchloop() {
           pointer = pending = down = finish = null;
           events.length = 0;
           choice.close();
-          controls('code', 'Enter a fresh verification code');
+          controls('code', 'Enter a fresh verification code', data.inboxAddress);
         } else if (data.mode === 'manual' && mode !== 'manual') {
           pausedAt = performance.now();
           pointer = pending = down = finish = null;
@@ -350,7 +350,7 @@ function mountTouchloop() {
     if (actions.includes('mail') && !S.mail?.address)
       return toast('Connect an inbox under Inboxes before replaying.');
     const fills = [...new Set(actions.map(k => useMailbox && k === 'email' ? 'mail' : k))].map(k => ({
-      email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
+      freshDuck:'new DuckMail inbox for this run', email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
     let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
     if (tape?.reports?.length) note += '\nEach Copy report pauses for your review before sending.';
@@ -405,6 +405,7 @@ function mountTouchloop() {
       if (b.email) {
         if (S.mail?.address) option('mail','Email · Connected ' + S.mail.provider + ' inbox');
         option('email','Test only · @relay.test');
+        option('freshDuck','Email · Fresh DuckMail each run');
       }
       if (['text','number','tel'].includes(b.type)) option('promptCode','Verification code · Ask me each run');
       if (b.password) option('password','Password · From vault');
@@ -424,6 +425,7 @@ function mountTouchloop() {
       copyReport:'Click this button and open a draft. Sending requires confirmation every time.',
       click:target.copy ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : '',
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
+      freshDuck:'For opted-in test sites. Creates one temporary DuckMail inbox per run. Access ends when the run closes.',
       email:'This address has no public inbox. ' + (S.mail ? 'Choose the connected inbox to receive mail.' : 'Connect an inbox under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',

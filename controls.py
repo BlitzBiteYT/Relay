@@ -8,6 +8,12 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error
 
 from engine import check
+from recorder import site_permission
+from services import create_mailbox
+
+
+class InboxError(ValueError):
+    pass
 
 
 # No input values are read. On selection, return the actual matching element,
@@ -85,6 +91,8 @@ class Controls:
         self.page = page
         self.data = data
         self.origin = urlsplit(page.url)[:2]
+        self.run_mail = None
+        self.current_mail = data.get("mail") if data else None
         self.email = f"relay-{secrets.token_hex(12)}@relay.test"
 
     async def scan(self):
@@ -131,11 +139,24 @@ class Controls:
             elif action == "promptCode":
                 check(box["kind"] == "field" and box["type"] in ("text", "tel", "number"))
                 await el.fill(event["value"], timeout=2500)
+            elif action == "freshDuck":
+                check(box["email"])
+                if self.run_mail is None:
+                    if not await site_permission(self.page.url):
+                        raise InboxError("Fresh DuckMail needs a site with the Relay recorder opt-in.")
+                    try:
+                        self.run_mail = await create_mailbox("DuckMail", secrets.token_urlsafe(24))
+                    except ValueError as exc:
+                        raise InboxError(str(exc)) from None
+                check(self.page.url == event["url"], "Page changed. Select again.")
+                await el.fill(self.run_mail["address"], timeout=2500)
+                self.current_mail = self.run_mail
             elif action in ("email", "mail"):
                 check(box["email"])
                 mail = self.data.get("mail")
                 check(action == "email" or mail, "Connect a temporary mailbox first.")
                 await el.fill(self.email if action == "email" else mail["address"], timeout=2500)
+                self.current_mail = mail
             elif action == "password":
                 check(box["password"] and event["vault"] in self.data["vault"],
                       "Select an existing password and a password field.")
