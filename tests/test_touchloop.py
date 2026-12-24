@@ -144,8 +144,10 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([call.args[0] for call in inbox.await_args_list], accounts)
 
     async def test_duckmail_code_replay(self):
-        codes = {"run0@example.test": "012345", "run1@example.test": "654321"}
+        codes = {"run0@example.test": "012345", "run1@example.test": "654321",
+                 "run2@example.test": "004242", "run3@example.test": "123456"}
         accounts = [dict(address=address, provider="DuckMail") for address in codes]
+        accounts.append(ValueError("Test inbox unavailable"))
 
         async def inbox(mail, message_id=None):
             if message_id:
@@ -331,6 +333,11 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await pages[0].wait_for_function("window.done",timeout=3000)
                             await page.click("#tl-save")
                             await page.wait_for_selector("#tl-play:enabled")
+                            self.assertEqual(await page.input_value("#tl-runs"), "1")
+                            if auto:
+                                await page.select_option("#tl-runs", "2")
+                            else:
+                                self.assertTrue(await page.is_disabled("#tl-runs"))
                             await page.click("#tl-play")
                             await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=15000)
                             await verify(pages[1])
@@ -340,7 +347,28 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                 self.assertEqual(await page.input_value("#tl-recipient"), "report@example.test")
                                 await page.click("#tl-confirm")
                             self.assertTrue(await pages[1].evaluate("window.menu"))
-                            await page.get_by_text("Replay finished").wait_for(timeout=15000)
+                            if auto:
+                                await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=20000)
+                                self.assertTrue(await page.is_disabled("#tl-runs"))
+                                await verify(pages[2])
+                                await enter_code(pages[2], "004242")
+                                await page.get_by_text("Replay finished · 2 of 2 completed").wait_for(timeout=15000)
+                                self.assertEqual(len(pages), 3)
+                                self.assertTrue(await pages[2].evaluate("window.done"))
+                                self.assertEqual(await pages[2].input_value("#email"), "run2@example.test")
+                                self.assertEqual(await page.input_value("#tl-runs"), "1")
+                                await page.select_option("#tl-runs", "3")
+                                await page.click("#tl-play")
+                                await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=15000)
+                                await page.click("#tl-stop")
+                                await page.get_by_text("Stopped · 0 of 3 completed").wait_for()
+                                self.assertEqual(len(pages), 4)
+                                await page.select_option("#tl-runs", "2")
+                                await page.click("#tl-play")
+                                await page.get_by_text("Replay interrupted · 0 of 2 completed").wait_for(timeout=15000)
+                                self.assertEqual(len(pages), 5)
+                            else:
+                                await page.get_by_text("Replay finished").wait_for(timeout=15000)
                             self.assertTrue(await pages[1].evaluate("window.done"))
                             self.assertEqual(await pages[1].input_value("#pw"), secret)
                             replayed = await pages[1].input_value("#email")
@@ -360,6 +388,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             self.assertNotIn(email, records)
                             self.assertNotIn("012345", records)
                             self.assertNotIn("654321", records)
+                            self.assertNotIn("004242", records)
                             self.assertFalse(errors)
                             await browser.close()
                             return

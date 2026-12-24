@@ -42,6 +42,9 @@ function touchStudio() {
     <div class="tl-tools">
       <select id="tl-tapes" aria-label="Saved recordings"></select>
       <select id="tl-speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+      <select id="tl-runs" aria-label="Replay count" title="Number of replays">
+        ${Array.from({length:10}, (_, i) => `<option value="${i+1}">${i+1} run${i ? 's' : ''}</option>`).join('')}
+      </select>
       <button id="tl-play" class="primary">${icon('play')} Replay</button>
       <button id="tl-delete" aria-label="Delete recording" title="Delete recording">×</button>
     </div>
@@ -54,7 +57,7 @@ function mountTouchloop() {
     stage = $('#tl-stage'), empty = $('#tl-empty'), status = $('#tl-status'),
     record = $('#tl-record'), stop = $('#tl-stop'), save = $('#tl-save'),
     tapes = $('#tl-tapes'), speed = $('#tl-speed'), play = $('#tl-play'),
-    del = $('#tl-delete'), address = $('#tl-address');
+    runs = $('#tl-runs'), del = $('#tl-delete'), address = $('#tl-address');
   const guided = $('#tl-guided'), choice = $('#tl-choice'), action = $('#tl-action'),
     password = $('#tl-password'), apply = $('#tl-apply');
   let boxes = [], down, target, image, host, pending;
@@ -143,6 +146,18 @@ function mountTouchloop() {
     }
   }
   refresh.onclick = () => readMail();
+  let replaying = false, cancelled = false;
+  function updateRuns() {
+    const fills = saved.find(t => t.id === tapes.value)?.fills || [];
+    const eligible = fills.includes('freshDuck') && fills.includes('duckCode') &&
+      !fills.includes('mail') && !fills.includes('email');
+    runs.disabled = mode !== 'idle' || !eligible || reuse.checked;
+    if (mode === 'idle' && runs.disabled) runs.value = '1';
+    runs.title = !eligible ? 'Record Fresh DuckMail and Auto-fill from fresh DuckMail to repeat'
+      : reuse.checked ? 'Turn off connected inbox reuse to repeat' : 'Number of replays';
+  }
+  tapes.onchange = () => { runs.value = '1'; updateRuns(); };
+  reuse.onchange = updateRuns;
   function controls(next, message, inboxAddress) {
     if (next !== 'review' && review.open) {
       review.close();
@@ -177,10 +192,11 @@ function mountTouchloop() {
       paint();
     }
     record.hidden = active;
-    stop.hidden = !['recording', 'playing', 'manual', 'code'].includes(mode);
+    stop.hidden = !(replaying && mode === 'loading') && !['recording', 'playing', 'manual', 'code'].includes(mode);
     save.hidden = mode !== 'recording';
     save.disabled = pointer !== null || !events.length && !seen;
     tapes.disabled = speed.disabled = play.disabled = del.disabled = active || !tapes.value;
+    updateRuns();
   }
   async function list(selected) {
     const result = await request('list');
@@ -200,6 +216,7 @@ function mountTouchloop() {
   observer.observe(stage);
   const cleanup = new MutationObserver(() => {
     if (box.isConnected) return;
+    cancelled = true;
     cleanup.disconnect();
     window.removeEventListener('pagehide', release);
     observer.disconnect();
@@ -208,6 +225,7 @@ function mountTouchloop() {
   cleanup.observe(document.body, {childList:true, subtree:true});
   window.addEventListener('pagehide', release);
   function release() {
+    cancelled = true;
     if (mode === 'idle') return;
     fetch('/api/touch', {method:'POST', keepalive:true,
       headers:{'Content-Type':'application/json','X-Relay':'1'},
@@ -251,8 +269,39 @@ function mountTouchloop() {
     }
   }
 
-  async function run(op, useMailbox = false, connectedOnly = false) {
+  async function run(op, useMailbox = false, connectedOnly = false, total = 1) {
     if (mode !== 'idle') return;
+    const options = {useMailbox, connectedOnly, url:url.value, id:tapes.value,
+      speed:Number(speed.value), guided:guided.checked};
+    replaying = op === 'play';
+    cancelled = false;
+    let completed = 0;
+    try {
+      for (let i = 1; i <= total && !cancelled && box.isConnected; i++) {
+        const progress = total > 1 ? 'Run ' + i + ' of ' + total : '';
+        const result = await runOnce(op, options, progress);
+        if (!result || !box.isConnected) return;
+        if (finish === 'finished') completed++;
+        if (cancelled || finish !== 'finished' || i === total) {
+          const label = cancelled ? 'Stopped' : {save:'Saved', stop:'Stopped',
+            finished:'Replay finished', interrupted:'Replay interrupted'}[finish];
+          runs.value = '1';
+          controls('idle', label + (total > 1 ? ' · ' + completed + ' of ' + total + ' completed' : ''));
+          if (result.id) await list(result.id);
+          break;
+        }
+      }
+    } catch (error) {
+      await request('stop').catch(() => {});
+      runs.value = '1';
+      controls('idle', total > 1 ? 'Stopped · ' + completed + ' of ' + total + ' completed' : 'Stopped');
+      toast(error.message);
+    } finally {
+      replaying = false;
+    }
+  }
+
+  async function runOnce(op, options, progress) {
     events.length = 0;
     count = seen = 0;
     boxes = [];
@@ -261,12 +310,12 @@ function mountTouchloop() {
     canvas.hidden = true;
     empty.hidden = false;
     const stream = {controller:new AbortController(), last:-Infinity};
-    controls('loading', 'Opening…');
+    controls('loading', progress || 'Opening…');
     try {
-      if (!await request(op, {useMailbox, connectedOnly, url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
+      if (!await request(op, options)) return;
       start = performance.now();
       controls(op === 'record' ? 'recording' : 'playing', 'Connecting…');
-      while (box.isConnected) {
+      while (box.isConnected && !cancelled) {
         if (finish === 'stop' || (finish && !events.length)) break;
         const streaming = performance.now() - stream.last < 500;
         const data = await request('tick', {events:events.splice(0, 80),
@@ -278,6 +327,7 @@ function mountTouchloop() {
           // Ordinary ticks also carry images if streaming is blocked or stalls.
           streamFrames(stream).catch(() => { stream.last = -Infinity; });
         }
+        if (cancelled) break;
         if (data.mode === 'review') {
           if (mode !== 'review') {
             pausedAt = performance.now();
@@ -340,20 +390,13 @@ function mountTouchloop() {
           }
           status.textContent = 'Limit reached · Save now';
         } else {
-          status.textContent = op === 'record' ? '● Recording · ' + count : 'Replaying';
+          status.textContent = op === 'record' ? '● Recording · ' + count : progress || 'Replaying';
         }
         save.disabled = !data.count || pointer !== null || !!finish;
         await new Promise(resolve => setTimeout(resolve, events.length ? 0 : 20));
       }
       if (!box.isConnected) return;
-      const result = await request(finish === 'save' ? 'save' : 'stop');
-      controls('idle', {save:'Saved', stop:'Stopped', finished:'Replay finished',
-        interrupted:'Replay interrupted'}[finish]);
-      if (result?.id) await list(result.id);
-    } catch (error) {
-      await request('stop').catch(() => {});
-      controls('idle', 'Stopped');
-      toast(error.message);
+      return await request(finish === 'save' ? 'save' : 'stop');
     } finally {
       stream.controller.abort();
     }
@@ -361,10 +404,16 @@ function mountTouchloop() {
   form.onsubmit = e => { e.preventDefault(); url.blur(); run('record'); };
   save.onclick = () => { if (pointer === null) finish = 'save'; };
   stop.onclick = () => {
-    if (mode === 'playing' || confirm('Discard this unsaved recording?')) finish = 'stop';
+    if (replaying || confirm('Discard this unsaved recording?')) {
+      cancelled = true;
+      finish = 'stop';
+    }
   };
   play.onclick = () => {
     const tape = saved.find(t => t.id === tapes.value);
+    updateRuns();
+    const total = Number(runs.value);
+    if (!Number.isInteger(total) || total < 1 || total > 10) return toast('Choose 1–10 runs.');
     const connectedOnly = !!S.mail?.address && reuse.checked;
     const actions = (tape?.fills || []).map(k =>
       connectedOnly && ['email','freshDuck'].includes(k) ? 'mail' : k);
@@ -376,11 +425,13 @@ function mountTouchloop() {
     })[k]);
     let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
     if (tape?.reports?.length) note += '\nEach Copy report pauses for your review before sending.';
-    if (tape && confirm('Repeat real actions on ' + tape.url + '?' + note)) {
+    if (total > 1) note += '\nEach run opens a new browser and inbox. Forms may be submitted ' + total + ' times.';
+    const times = total > 1 ? ' ' + total + ' times' : '';
+    if (tape && confirm('Repeat real actions' + times + ' on ' + tape.url + '?' + note)) {
       guided.checked = !!tape.guided;
       url.value = tape.url;
       reuse.checked = false;
-      run('play', useMailbox, connectedOnly);
+      run('play', useMailbox, connectedOnly, total);
     }
   };
   del.onclick = async () => {
