@@ -45,6 +45,8 @@ def replay_tape(tape, use_mailbox, mail, *, connected_only=False):
             dict(e, action="mail") if e["type"] == "control" and e["action"] in replace else e
             for e in tape["events"]
         ])
+    check(not any(e["type"] == "control" and e["action"] == "freshDuck" for e in tape["events"]),
+          "This recording uses a retired email action. Choose a connected inbox or record again.")
     if any(e["type"] == "control" and e["action"] == "mail" for e in tape["events"]):
         check(mail and mail.get("address"), "Connect a mailbox under Inboxes before replaying.")
     return tape

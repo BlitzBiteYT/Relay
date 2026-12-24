@@ -107,6 +107,8 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
         replay = replay_tape(tape, False, {"address":"mock@example.test"}, connected_only=True)
         self.assertEqual([e["action"] for e in replay["events"]], ["mail","mail","password"])
         self.assertEqual(tape["events"][1]["action"], "freshDuck")
+        with self.assertRaisesRegex(ValueError, "retired email action"):
+            replay_tape(tape, False, None)
 
     def test_legacy_email_replay(self):
         tape = dict(events=[dict(type="control", action="email")])
@@ -133,17 +135,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
     async def test_outlined_controls(self):
         await self.exercise(True)
 
-    async def test_fresh_duckmail(self):
-        accounts = [dict(address=f"run{i}@example.test", provider="DuckMail", password="not-recorded")
-                    for i in range(2)]
-        with patch("controls.site_permission", return_value=True), \
-                patch("controls.create_mailbox", side_effect=accounts) as create, \
-                patch("server.read_inbox", return_value={"messages":[]}) as inbox:
-            await self.exercise(True, fresh=True)
-            self.assertEqual(create.await_count, 2)
-            self.assertEqual([call.args[0] for call in inbox.await_args_list], accounts)
-
-    async def exercise(self, guided, mailbox=None, fresh=False):
+    async def exercise(self, guided, mailbox=None):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
             db = Store(temp)
             db.unlock(PHRASE, True)
@@ -256,14 +248,11 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await tap(50)
                             await page.wait_for_selector("#tl-choice:visible")
                             self.assertEqual(await page.input_value("#tl-action"), "mail" if mailbox else "email")
-                            if fresh:
-                                await page.select_option("#tl-action", "freshDuck")
+                            self.assertEqual(await page.locator("#tl-action option[value=freshDuck]").count(), 0)
                             await page.click("#tl-apply")
                             await pages[0].wait_for_function("document.querySelector('#email').value.length>0",timeout=3000)
                             email = await pages[0].input_value("#email")
-                            if fresh:
-                                self.assertEqual(email, "run0@example.test")
-                            elif mailbox:
+                            if mailbox:
                                 self.assertEqual(email, mailbox)
                             else:
                                 self.assertTrue(email.endswith("@relay.test"))
@@ -289,9 +278,6 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                     await page.click("#tl-messages button")
                                     await page.wait_for_selector("#tl-messages pre")
                                     self.assertEqual(await page.text_content("#tl-messages pre"), "<b>Check mail</b>")
-                                if fresh:
-                                    await page.get_by_text("No messages yet.", exact=False).wait_for()
-                                    self.assertEqual(await page.text_content("#tl-mailbox"), await site.input_value("#email"))
                                 await page.fill("#tl-code", value)
                                 await page.click("#tl-enter")
                                 await page.wait_for_selector("#tl-code", state="hidden")
@@ -324,9 +310,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             self.assertTrue(await pages[1].evaluate("window.done"))
                             self.assertEqual(await pages[1].input_value("#pw"), secret)
                             replayed = await pages[1].input_value("#email")
-                            if fresh:
-                                self.assertEqual(replayed, "run1@example.test")
-                            elif mailbox:
+                            if mailbox:
                                 self.assertEqual(replayed, mailbox)
                             else:
                                 self.assertNotEqual(replayed, email)

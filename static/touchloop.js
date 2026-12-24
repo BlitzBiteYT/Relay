@@ -366,11 +366,12 @@ function mountTouchloop() {
     const connectedOnly = !!S.mail?.address && reuse.checked;
     const actions = (tape?.fills || []).map(k =>
       connectedOnly && ['email','freshDuck'].includes(k) ? 'mail' : k);
+    if (actions.includes('freshDuck')) return toast('This recording uses a retired email action. Choose a connected inbox for all email steps or record again.');
     const useMailbox = !!S.mail?.address && tape?.legacyEmail && actions.includes('email');
     if (actions.includes('mail') && !S.mail?.address)
       return toast('Connect an inbox under Inboxes before replaying.');
     const fills = [...new Set(actions.map(k => useMailbox && k === 'email' ? 'mail' : k))].map(k => ({
-      freshDuck:'new DuckMail inbox for this run', email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
+      email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
     let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
     if (tape?.reports?.length) note += '\nEach Copy report pauses for your review before sending.';
@@ -426,7 +427,6 @@ function mountTouchloop() {
       if (b.email) {
         if (S.mail?.address) option('mail','Email · Connected ' + S.mail.provider + ' inbox');
         option('email','Test only · @relay.test');
-        option('freshDuck','Email · Fresh DuckMail each run');
       }
       if (['text','number','tel'].includes(b.type)) option('promptCode','Verification code · Ask me each run');
       if (b.password) option('password','Password · From vault');
@@ -446,7 +446,6 @@ function mountTouchloop() {
       copyReport:'Click this button and open a draft. Sending requires confirmation every time.',
       click:target.copy ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : '',
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
-      freshDuck:'One inbox per run. For DNS setup, add a TXT record named _relay-recorder.' + host + ' with value relay-duckmail=allow. Existing file opt-ins still work.',
       email:'This address has no public inbox. ' + (S.mail ? 'Choose the connected inbox to receive mail.' : 'Connect an inbox under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',
