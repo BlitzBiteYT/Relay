@@ -33,6 +33,34 @@ class Providers:
         self.device = None
         self.alert = ""
 
+    async def connect_mailbox(self, address, password):
+        check(not self.store.data["mail"], "One mailbox is already connected.")
+        check(isinstance(address, str) and len(address) <= 254 and
+              re.fullmatch(r"[^@\s]+@[^@\s]+", address) and
+              isinstance(password, str) and 0 < len(password) <= 256,
+              "Enter your Mail.tm address and password.")
+        credentials = dict(address=address, password=password)
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                auth = await client.post(MAIL + "/token", json=credentials)
+                auth.raise_for_status()
+                profile = await client.get(MAIL + "/me", headers={
+                    "Authorization": "Bearer " + auth.json()["token"]})
+                profile.raise_for_status()
+                account = profile.json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (400, 401, 422):
+                raise ValueError("Check the Mail.tm address and password.") from None
+            raise ValueError("Mail.tm is unavailable. Try again later.") from None
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            raise ValueError("Cannot verify this mailbox with Mail.tm. Try again later.") from None
+        check(isinstance(account, dict) and str(account.get("address")).casefold() == address.casefold()
+              and not account.get("isDisabled") and not account.get("isDeleted"),
+              "Mail.tm did not confirm an active mailbox for this address.")
+        self.store.data["mail"] = dict(**credentials, status="Connected", used=account.get("used", 0), paused=True)
+        self.store.save()
+        self.listen()
+
     async def mailbox(self, password):
         check(not self.store.data["mail"], "One mailbox is already connected.")
         check(
@@ -40,20 +68,19 @@ class Providers:
             "Choose a separate inbox password of 16+ characters.",
         )
         async with httpx.AsyncClient(timeout=12) as client:
-            reply = await client.get(MAIL + "/domains")
-            reply.raise_for_status()
-            domain = next(
-                (
-                    d["domain"]
-                    for d in reply.json()["hydra:member"]
-                    if d["isActive"] and not d.get("isPrivate")
-                ),
-                None,
-            )
-            check(
-                domain and re.fullmatch(r"[a-zA-Z0-9.-]+", domain),
-                "No available mail domain.",
-            )
+            try:
+                reply = await client.get(MAIL + "/domains")
+                reply.raise_for_status()
+                payload = reply.json()
+            except (httpx.HTTPError, ValueError):
+                raise ValueError("Cannot load Mail.tm domains. Try again later.") from None
+            domains = payload.get("hydra:member", payload.get("member")) if isinstance(payload, dict) else payload
+            check(isinstance(domains, list), "Mail.tm returned an unexpected domain list.")
+            domain = next((d["domain"] for d in domains if isinstance(d, dict)
+                           and d.get("isActive") is True and not d.get("isPrivate")
+                           and isinstance(d.get("domain"), str)
+                           and re.fullmatch(r"[a-zA-Z0-9.-]+", d["domain"])), None)
+            check(domain, "Mail.tm has no public domains available. No inbox was created. Retry later or connect an existing Mail.tm inbox.")
             credentials = {
                 "address": secrets.token_hex(10) + "@" + domain,
                 "password": password,

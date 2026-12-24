@@ -531,7 +531,7 @@ function privateNote() {
 function inbox() {
   const m = S.mail;
   return head('Inboxes', 'Synthetic mail stays on this VM. Real email verification is manual.') +
-    '<div class="stack">' + (S.demo ? privateNote() : m ? '<div class="card pad stack"><h3>Mail.tm · ' + esc(m.address) + '</h3><p>' + esc(m.status) + '</p><div class="actions"><a class="btn" href="https://mail.tm/en/" rel="noopener" target="_blank">Open Mail.tm</a>' + btn('listen', 'Reconnect') + (m.paused ? btn('ack', 'I completed verification', 'check', 'primary') : '') + btn('disconnect', 'Disconnect', '', 'danger', 'mail') + '</div></div>' : '<div class="card pad stack"><h3>Temporary inbox</h3><p>Connect one private mailbox for a manual check. Only storage changes are monitored. <a href="https://mail.tm/" target="_blank" rel="noopener">Mail.tm</a> hosts the mailbox.</p><div>' + btn('newmail', 'Create Mail.tm inbox', 'plus', 'primary') + '</div></div>') +
+    '<div class="stack">' + (S.demo ? privateNote() : m ? '<div class="card pad stack"><h3>Mail.tm · ' + esc(m.address) + '</h3><p>' + esc(m.status) + '</p><div class="actions"><a class="btn" href="https://mail.tm/en/" rel="noopener" target="_blank">Open Mail.tm</a>' + btn('listen', 'Reconnect') + (m.paused ? btn('ack', 'I completed verification', 'check', 'primary') : '') + btn('disconnect', 'Disconnect', '', 'danger', 'mail') + '</div></div>' : '<div class="card pad stack"><h3>Temporary inbox</h3><p>Connect one private mailbox for a manual check. Only storage changes are monitored. <a href="https://mail.tm/" target="_blank" rel="noopener">Mail.tm</a> hosts the mailbox.</p><div>' + btn('newmail', 'Create Mail.tm inbox', 'plus', 'primary') + btn('existingMail', 'Connect existing Mail.tm inbox', 'mail', 'soft') + '</div></div>') +
     '<div class="card pad"><h3>Test inboxes</h3>' + S.runs.filter(r => r.mode !== 'check').map(r => '<div class="detail between"><div class="row">' + icon('mail') + esc(r.address) + '</div><small>' + (r.events.some(e => e[1] === 'code') ? 'Test delivery received' : r.state === 'waiting' ? 'Waiting for test delivery' : 'No delivery recorded') + '</small></div>').join('') + '</div></div>'
 }
 
@@ -872,6 +872,17 @@ async function action(a, id) {
     id: r.id,
     op: 'submit'
   });
+  if (a === 'existingMail') {
+    popup('Connect existing Mail.tm inbox', '<p>Use only your Mail.tm credentials. Relay verifies the mailbox and saves the login in your encrypted vault.</p>' +
+      '<label>Mail.tm address<input id="mailAddress" type="email" autocomplete="username" required></label>' +
+      '<label>Mail.tm password<input id="secret" type="password" autocomplete="current-password" required></label>' +
+      btn('connectMail', 'Connect inbox', 'mail', 'primary'));
+    return
+  }
+  if (a === 'connectMail') {
+    if (!$('#mailAddress').reportValidity() || !$('#secret').reportValidity()) return;
+    return send(a, {address:$('#mailAddress').value.trim(), password:$('#secret').value})
+  }
   if (a === 'newpass' || a === 'newmail') {
     const mail = a === 'newmail';
     popup(mail ? 'Create a Mail.tm inbox' : 'Add a test password', (mail ? '<p>Creates one external mailbox. Keep a copy of this unique password in your password manager for manual login at Mail.tm.</p>' : '<label>Reference name<input id="name" maxlength="35"></label>') + '<label>Dedicated password · ' + (mail ? 16 : 12) + '+ characters<input type="password" id="secret" autocomplete="new-password"></label>' + btn(mail ? 'mail' : 'vault', mail ? 'Create inbox' : 'Save password', 'vault', 'primary'));

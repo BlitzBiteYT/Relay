@@ -339,6 +339,8 @@ def create_app(root, demo=False):
             )
             if action == "mail":
                 await external.mailbox(x["password"])
+            elif action == "connectMail":
+                await external.connect_mailbox(x["address"].strip(), x["password"])
             elif action == "listen":
                 check(d["mail"])
                 external.listen()
