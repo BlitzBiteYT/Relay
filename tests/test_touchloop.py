@@ -9,7 +9,7 @@ import httpx
 import uvicorn
 from playwright.async_api import async_playwright
 
-from server import create_app
+from server import create_app, replay_tape
 from store import Store
 from touchloop import Touchloop, start_url, public_address
 
@@ -61,13 +61,29 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_mobile_record_and_replay(self):
         await self.exercise(False)
 
+    def test_legacy_email_replay(self):
+        tape = dict(events=[dict(type="control", action="email")])
+        mail = dict(address="fixture@example.test")
+        self.assertEqual(replay_tape(tape, True, mail)["events"][0]["action"], "mail")
+        self.assertEqual(tape["events"][0]["action"], "email")
+        self.assertEqual(replay_tape(dict(tape, explicitEmail=True), True, mail)["events"], tape["events"])
+        with self.assertRaises(ValueError):
+            replay_tape(tape, True, None)
+
+    @patch("server.Providers.listen", lambda self: None)
+    async def test_connected_mail_default(self):
+        await self.exercise(True, "fixture@example.test")
+
     async def test_outlined_controls(self):
         await self.exercise(True)
 
-    async def exercise(self, guided):
+    async def exercise(self, guided, mailbox=None):
         with tempfile.TemporaryDirectory() as temp, socket.socket() as sock:
             db = Store(temp)
             db.unlock(PHRASE, True)
+            if mailbox:
+                db.data["mail"] = dict(address=mailbox, status="fixture", paused=True)
+                db.save()
             secret = db.data["vault"]["default"]["secret"]
             db.db.close()
             sock.bind(("127.0.0.1", 0))
@@ -146,10 +162,16 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await page.get_by_text("Control unavailable or changed.", exact=False).wait_for()
                             self.assertEqual(await pages[0].input_value("#pw"), "")
                             await pages[0].eval_on_selector("#pw", "el => el.type = 'password'")
-                            await assign(50, "email")
+                            await tap(50)
+                            await page.wait_for_selector("#tl-choice:visible")
+                            self.assertEqual(await page.input_value("#tl-action"), "mail" if mailbox else "email")
+                            await page.click("#tl-apply")
                             await pages[0].wait_for_function("document.querySelector('#email').value.length>0",timeout=3000)
                             email = await pages[0].input_value("#email")
-                            self.assertTrue(email.endswith("@relay.test"))
+                            if mailbox:
+                                self.assertEqual(email, mailbox)
+                            else:
+                                self.assertTrue(email.endswith("@relay.test"))
                             await assign(150, "password")
                             await pages[0].wait_for_function("document.querySelector('#pw').value.length>0",timeout=3000)
                             self.assertEqual(await pages[0].input_value("#pw"), secret)
@@ -178,7 +200,11 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await page.get_by_text("Replay finished").wait_for(timeout=15000)
                             self.assertTrue(await pages[1].evaluate("window.done"))
                             self.assertEqual(await pages[1].input_value("#pw"), secret)
-                            self.assertNotEqual(await pages[1].input_value("#email"), email)
+                            replayed = await pages[1].input_value("#email")
+                            if mailbox:
+                                self.assertEqual(replayed, mailbox)
+                            else:
+                                self.assertNotEqual(replayed, email)
                             tape = next(iter(app.state.engine.data["touchloop"].values()))
                             self.assertEqual([e["type"] for e in tape["events"]],
                                              ["control","control","control","manual","control"])

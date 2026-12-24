@@ -293,7 +293,7 @@ class Touchloop:
         tapes = db.data.setdefault("touchloop", {})
         check(len(tapes) < 40, "Delete a recording to make space.")
         key = uid()
-        tapes[key] = dict(url=self.url, guided=self.guided, events=self.events, created=time.time())
+        tapes[key] = dict(url=self.url, guided=self.guided, events=self.events, explicitEmail=True, created=time.time())
         try:
             db.save()
         except Exception:

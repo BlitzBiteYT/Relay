@@ -150,7 +150,7 @@ function mountTouchloop() {
     }
   }
 
-  async function run(op) {
+  async function run(op, useMailbox = false) {
     if (mode !== 'idle') return;
     events.length = 0;
     count = seen = 0;
@@ -162,7 +162,7 @@ function mountTouchloop() {
     const stream = {controller:new AbortController(), last:-Infinity};
     controls('loading', 'Opening…');
     try {
-      if (!await request(op, {url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
+      if (!await request(op, {useMailbox, url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
       start = performance.now();
       controls(op === 'record' ? 'recording' : 'playing', 'Connecting…');
       while (box.isConnected) {
@@ -232,14 +232,18 @@ function mountTouchloop() {
   };
   play.onclick = () => {
     const tape = saved.find(t => t.id === tapes.value);
-    const fills = (tape?.fills || []).map(k => ({
-      email:'generated test email', mail:'connected mailbox address', password:'saved vault password'
+    const actions = tape?.fills || [];
+    const useMailbox = !!S.mail?.address && tape?.legacyEmail && actions.includes('email');
+    if (actions.includes('mail') && !S.mail?.address)
+      return toast('Connect Mail.tm under Inboxes before replaying.');
+    const fills = [...new Set(actions.map(k => useMailbox && k === 'email' ? 'mail' : k))].map(k => ({
+      email:'generated test email', mail:'connected Mail.tm address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
     const note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
     if (tape && confirm('Repeat real actions on ' + tape.url + '?' + note)) {
       guided.checked = !!tape.guided;
       url.value = tape.url;
-      run('play');
+      run('play', useMailbox);
     }
   };
   del.onclick = async () => {
@@ -284,8 +288,8 @@ function mountTouchloop() {
       }
     } else {
       if (b.email) {
+        if (S.mail?.address) option('mail','Email · Connected Mail.tm inbox');
         option('email','Test only · @relay.test');
-        if (S.mail) option('mail','Email · Connected Mail.tm inbox');
       }
       if (b.password) option('password','Password · From vault');
       option('focus','Field · Focus only');

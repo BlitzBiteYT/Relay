@@ -37,6 +37,18 @@ def demo_unlock(db):
     db.unlock(path.read_text(), not db.db.execute("SELECT 1 FROM state").fetchone())
 
 
+def replay_tape(tape, use_mailbox, mail):
+    # Older tapes used the same action for default and explicitly chosen test mail.
+    if use_mailbox and not tape.get("explicitEmail"):
+        tape = dict(tape, events=[
+            dict(e, action="mail") if e["type"] == "control" and e["action"] == "email" else e
+            for e in tape["events"]
+        ])
+    if any(e["type"] == "control" and e["action"] == "mail" for e in tape["events"]):
+        check(mail and mail.get("address"), "Connect Mail.tm under Inboxes before replaying.")
+    return tape
+
+
 def create_app(root, demo=False):
     db = Store(root)
     sites = {} if demo else load_sites(Path(root).parent / "sites.json")
@@ -162,7 +174,7 @@ def create_app(root, demo=False):
         tapes = db.data.get("touchloop", {})
         if op == "list":
             return {"items": [dict(id=k, url=v["url"], created=v["created"],
-                                   guided=v.get("guided", False),
+                                   guided=v.get("guided", False), legacyEmail=not v.get("explicitEmail"),
                                    fills=sorted({e["action"] for e in v["events"]
                                                  if e["type"] == "control" and
                                                  e["action"] in ("email", "mail", "password")}))
@@ -179,7 +191,7 @@ def create_app(root, demo=False):
             await recorder.start(owner, x["url"], guided=x.get("guided") is True, data=db.data)
             return {}
         if op == "play":
-            tape = tapes[x["id"]]
+            tape = replay_tape(tapes[x["id"]], x.get("useMailbox") is True, db.data.get("mail"))
             await recorder.start(owner, tape["url"], tape, x["speed"], data=db.data)
             return {}
         check(recorder.owner == owner, "Recorder session ended.")
