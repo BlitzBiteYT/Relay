@@ -77,34 +77,3 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "Unknown inbox provider"):
             await self.provider.mailbox("fixture-only-password", "https://example.test")
         self.assertEqual(self.paths, [])
-
-    async def test_fresh_inbox_requires_opt_in(self):
-        from unittest.mock import AsyncMock
-        from controls import Controls, InboxError
-        page = Mock(url="https://fixture.example/signup")
-        element = Mock(dispose=AsyncMock())
-        page.evaluate_handle = AsyncMock(return_value=element)
-        controls = Controls(page, {})
-        controls.scan = AsyncMock(return_value={"x": ("key", {"email": True})})
-        with patch("controls.duckmail_permission", return_value=False), patch("controls.create_mailbox") as create:
-            with self.assertRaises(InboxError):
-                await controls.apply(dict(id="x", action="freshDuck", url=page.url))
-            create.assert_not_called()
-
-    @patch("controls.site_permission", return_value=False)
-    async def test_duckmail_dns(self, marker):
-        from controls import duckmail_permission
-        record = dict(name="_relay-recorder.stage.example.", type=16, data='"relay-duckmail=allow"')
-        url = "https://stage.example/signup"
-        self.expected = "https://dns.google"
-        for status, row, expected in [
-            (0, record, True), (3, record, False),
-            (0, dict(record, name="_relay-recorder.example."), False),
-            (0, dict(record, type=5), False),
-            (0, dict(record, data="relay-duckmail=allow-extra"), False),
-        ]:
-            self.responses["/resolve"] = 200, dict(Status=status, Answer=[row])
-            self.assertEqual(await duckmail_permission(url), expected)
-        self.responses["/resolve"] = 503, {}
-        self.assertFalse(await duckmail_permission(url))
-        self.assertFalse(await duckmail_permission("http://stage.example/"))

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, Error
 
-from controls import CHALLENGE, Controls, InboxError, control_event, reviewable
+from controls import CHALLENGE, Controls, control_event, reviewable
 from reports import valid_recipient, deliver
 from engine import check
 from store import uid
@@ -128,7 +128,6 @@ class Touchloop:
         self.stack = AsyncExitStack()
         self.owner = self.task = None
         self.controls = None
-        self.inbox_error = ""
         self.last = 0
 
     async def close(self):
@@ -223,9 +222,6 @@ class Touchloop:
                         start += time.monotonic() - paused
             await asyncio.sleep(0.45)
             self.mode = "finished"
-        except InboxError as exc:
-            self.inbox_error = str(exc)
-            self.mode = "interrupted"
         except Exception:
             self.mode = "interrupted"
 
@@ -330,9 +326,6 @@ class Touchloop:
                     break
                 try:
                     await self.apply(event)
-                except InboxError as exc:
-                    notice = str(exc)
-                    break
                 except (ValueError, Error):
                     if not self.guided:
                         raise
@@ -350,7 +343,7 @@ class Touchloop:
         boxes = await self.controls.boxes() if self.guided and self.mode == "recording" else []
         mail = self.controls.current_mail if self.mode == "code" else None
         return dict(mode=self.mode, inboxAddress=mail["address"] if mail else None,
-                    review=self.review, boxes=boxes, notice=notice or self.inbox_error, serial=self.serial, count=len(self.events),
+                    review=self.review, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
                     image=self.frame if seen is not None and seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)
 

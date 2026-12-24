@@ -5,44 +5,11 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
-import httpx
 from playwright.async_api import Error
 
 from engine import check
-from recorder import site_permission
-from services import create_mailbox
-
-
-async def duckmail_permission(url):
-    """Accept the existing marker or a TXT record on this exact HTTPS host."""
-    parsed = urlsplit(url)
-    host = parsed.hostname
-    if (parsed.scheme != "https" or not host or parsed.netloc.lower() != host
-            or not re.fullmatch(r"[a-z0-9.-]+[.][a-z]{2,}", host)):
-        return False
-    if await site_permission(url):
-        return True
-    name = "_relay-recorder." + host
-    try:
-        async with httpx.AsyncClient(timeout=4, follow_redirects=False) as client:
-            reply = await client.get("https://dns.google/resolve",
-                                     params={"name": name, "type": "TXT"})
-            reply.raise_for_status()
-            data = reply.json()
-        return (data.get("Status") == 0 and not data.get("TC") and any(
-            row.get("type") == 16 and row.get("name", "").rstrip(".").lower() == name
-            and row.get("data") in ('"relay-duckmail=allow"', "relay-duckmail=allow")
-            for row in data.get("Answer", [])
-        ))
-    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-        return False
-
-
-class InboxError(ValueError):
-    pass
-
-
 # No input values are read. On selection, return the actual matching element,
+
 # never a selector or coordinates supplied by the dashboard.
 CHALLENGE = """el => {
   if (!el) return false;
@@ -117,7 +84,6 @@ class Controls:
         self.page = page
         self.data = data
         self.origin = urlsplit(page.url)[:2]
-        self.run_mail = None
         self.current_mail = data.get("mail") if data else None
         self.email = f"relay-{secrets.token_hex(12)}@relay.test"
 
@@ -165,18 +131,6 @@ class Controls:
             elif action == "promptCode":
                 check(box["kind"] == "field" and box["type"] in ("text", "tel", "number"))
                 await el.fill(event["value"], timeout=2500)
-            elif action == "freshDuck":
-                check(box["email"])
-                if self.run_mail is None:
-                    if not await duckmail_permission(self.page.url):
-                        raise InboxError(f"DNS opt-in missing or unavailable. Set TXT _relay-recorder.{urlsplit(event['url']).hostname} to relay-duckmail=allow.")
-                    try:
-                        self.run_mail = await create_mailbox("DuckMail", secrets.token_urlsafe(24))
-                    except ValueError as exc:
-                        raise InboxError(str(exc)) from None
-                check(self.page.url == event["url"], "Page changed. Select again.")
-                await el.fill(self.run_mail["address"], timeout=2500)
-                self.current_mail = self.run_mail
             elif action in ("email", "mail"):
                 check(box["email"])
                 mail = self.data.get("mail")
@@ -212,6 +166,7 @@ def control_event(raw):
     check(isinstance(raw["id"], str) and len(raw["id"]) == 64)
     action = raw["action"]
     check(isinstance(action, str) and len(action) <= 12)
+    check(action != "freshDuck", "This email action has been retired.")
     event = dict(type="control", id=raw["id"], action=action)
     if action == "password":
         check(isinstance(raw["vault"], str))
