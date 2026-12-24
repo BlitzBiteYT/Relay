@@ -146,6 +146,7 @@ class Touchloop:
         self.mode = "playing" if tape else "recording"
         self.code_target = None
         self.resume = asyncio.Event()
+        self.report_notice = ""
         self.events = []
         self.frame = ""
         self.serial = 0
@@ -177,6 +178,8 @@ class Touchloop:
         kind = event["type"]
         if kind == "control":
             await self.controls.apply(event)
+            if event["action"] == "copyReport":
+                self.report_notice = "Report accepted by SMTP."
             return
         check(self.mode == "manual" or not self.guided or kind == "wheel", "Choose an outlined control.")
         if kind == "wheel":
@@ -211,6 +214,9 @@ class Touchloop:
                     await self.apply(event)
             await asyncio.sleep(0.45)
             self.mode = "finished"
+        except RuntimeError:
+            self.report_notice = "Replay interrupted. Check delivery before retrying."
+            self.mode = "interrupted"
         except Exception:
             self.mode = "interrupted"
 
@@ -294,6 +300,9 @@ class Touchloop:
                     break
                 try:
                     await self.apply(event)
+                except RuntimeError:
+                    notice = "Delivery unconfirmed. Check the inbox before retrying."
+                    break
                 except (ValueError, Error):
                     if not self.guided:
                         raise
@@ -306,6 +315,8 @@ class Touchloop:
         elif self.scroll_pending and self.last - self.motion > 0.55:
             await self.scroll_checkpoint()
         boxes = await self.controls.boxes() if self.guided and self.mode == "recording" else []
+        if self.report_notice:
+            notice, self.report_notice = self.report_notice, ""
         return dict(mode=self.mode, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
                     image=self.frame if seen is not None and seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)

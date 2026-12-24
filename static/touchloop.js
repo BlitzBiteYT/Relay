@@ -13,6 +13,10 @@ function touchStudio() {
       <canvas width="390" height="844" hidden aria-label="Live website"></canvas>
     </div>
     <div class="tl-mode"><label><input id="tl-guided" type="checkbox"> Outline controls</label>
+      <section id="tl-inbox" hidden>
+        <div class="between"><strong id="tl-mailbox"></strong><button id="tl-refresh">Refresh</button></div>
+        <div id="tl-messages"></div>
+      </section>
       <input id="tl-code" type="password" autocomplete="off" aria-label="Verification code" placeholder="Paste fresh code" maxlength="16" hidden>
       <button id="tl-enter" hidden>Fill code</button>
       <button id="tl-manual" hidden>CAPTCHA</button><small id="tl-address">Free gestures</small></div>
@@ -20,6 +24,7 @@ function touchStudio() {
       <h3 id="tl-target"></h3><p id="tl-origin"></p>
       <label>Control type<select id="tl-action"></select></label>
       <label id="tl-password-label">Vault password<select id="tl-password"></select></label>
+      <label id="tl-send" hidden>Report recipient<input type="email" id="tl-recipient" placeholder="you@example.com"></label>
       <p id="tl-warning"></p>
       <div class="row actions"><button id="tl-cancel">Cancel</button>
         <button class="primary" id="tl-apply">Apply</button></div>
@@ -69,7 +74,49 @@ function mountTouchloop() {
     code.value = '';
     enter.disabled = true;
   };
+  const inbox = $('#tl-inbox'), messages = $('#tl-messages'), refresh = $('#tl-refresh');
+  const recipient = $('#tl-recipient');
+  let inboxVersion = 0;
+  async function readMail(message) {
+    const version = ++inboxVersion;
+    refresh.disabled = true;
+    messages.textContent = 'Loading…';
+    try {
+      const result = await request('inbox', {message});
+      if (version !== inboxVersion || !result) return;
+      messages.replaceChildren();
+      if (message) {
+        const back = document.createElement('button');
+        back.textContent = 'Back to inbox';
+        back.onclick = () => readMail();
+        const body = document.createElement('pre');
+        body.textContent = result.text;
+        messages.append(back, body);
+      } else {
+        if (!result.messages.length) messages.textContent = 'No messages yet. Tap Refresh to check again.';
+        for (const item of result.messages) {
+          const row = document.createElement('button');
+          row.textContent = item.sender + ' · ' + item.date + ' · ' + item.subject;
+          row.onclick = () => readMail(item.id);
+          messages.append(row);
+        }
+      }
+      messages.scrollTop = 0;
+    } catch (error) {
+      if (version === inboxVersion) messages.textContent = error.message;
+    } finally {
+      if (version === inboxVersion) refresh.disabled = false;
+    }
+  }
+  refresh.onclick = () => readMail();
   function controls(next, message) {
+    ++inboxVersion;
+    messages.replaceChildren();
+    inbox.hidden = next !== 'code' || !S.mail;
+    if (!inbox.hidden) {
+      $('#tl-mailbox').textContent = S.mail.address;
+      readMail();
+    }
     code.hidden = enter.hidden = next !== 'code';
     code.value = '';
     enter.disabled = false;
@@ -258,7 +305,8 @@ function mountTouchloop() {
     const fills = [...new Set(actions.map(k => useMailbox && k === 'email' ? 'mail' : k))].map(k => ({
       email:'generated test email', mail:'connected Mail.tm address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
-    const note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
+    let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
+    if (tape?.reports?.length) note += '\nEmail via SMTP: ' + tape.reports.join(', ');
     if (tape && confirm('Repeat real actions on ' + tape.url + '?' + note)) {
       guided.checked = !!tape.guided;
       url.value = tape.url;
@@ -294,7 +342,8 @@ function mountTouchloop() {
     action.replaceChildren();
     const option = (key, label) => action.add(new Option(label, key));
     if (b.kind === 'button') {
-      option('click','Button · Click');
+      option('click',b.copy ? 'Copy · Click only' : 'Button · Click');
+      if (b.result && S.emailReady) option('copyReport','Copy · Email result (.txt)');
       option('next','Continue / Next');
       option('submit','Submit form');
       option('toggle','Toggle / Checkbox');
@@ -316,13 +365,17 @@ function mountTouchloop() {
       if (!b.password && b.type !== 'email') action.value = 'focus';
     }
     password.replaceChildren(...Object.entries(S.vault).map(([id,name]) => new Option(name,id)));
+    if (b.result && S.emailReady) action.value = 'copyReport';
     action.onchange();
     choice.showModal();
   }
   action.onchange = () => {
     const key = action.value;
+    $('#tl-send').hidden = key !== 'copyReport';
     $('#tl-password-label').hidden = key !== 'password';
     $('#tl-warning').textContent = ({
+      copyReport:'Email ' + target.result + ' via SMTP after this click and each confirmed replay. Device clipboard is not read.',
+      click:target.copy ? (target.result ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : 'No supported report value. Click only.') : '',
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
       email:'This address has no public inbox. ' + (S.mail ? 'Choose Connected Mail.tm inbox to receive mail.' : 'Connect Mail.tm under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
@@ -341,6 +394,15 @@ function mountTouchloop() {
     }
     const item = {type:'control', id:target.id, action:action.value,
       ms:Math.round(performance.now()-start)};
+    if (item.action === 'copyReport') {
+      if (!recipient.value.trim() || !recipient.checkValidity()) {
+        recipient.required = true;
+        recipient.reportValidity();
+        return;
+      }
+      item.recipient = recipient.value.trim();
+      item.result = target.result;
+    }
     if (item.action === 'password') item.vault = password.value;
     if (item.action.startsWith('option-')) {
       item.index = Number(item.action.slice(7));

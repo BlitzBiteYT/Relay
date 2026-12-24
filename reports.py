@@ -49,11 +49,13 @@ def copied_result(field, value):
     return f"{field}: {value}"
 
 
-def deliver(config, body, message_id, *, signup=False):
+def deliver(config, body, message_id, *, signup=False, recorder=False):
     message = EmailMessage()
     message["From"] = config["sender"]
     message["To"] = config["recipient"]
     message["Subject"] = "Relay · signup report" if signup else "Relay · synthetic account check"
+    if recorder:
+        message.replace_header("Subject", "Relay · copied result")
     message["Message-ID"] = "<" + message_id + "@relay.invalid>"
     message["Date"] = formatdate(localtime=False)
     message.set_content(body)

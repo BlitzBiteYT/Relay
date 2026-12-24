@@ -20,7 +20,7 @@ from registration import dashboard_site
 from recorder import Recorder
 from playwright.async_api import Error as BrowserError
 from reports import REPORT_FIELDS, configure, copied_result, deliver, valid_recipient
-from services import Providers
+from services import Providers, read_inbox
 from site_checks import check_site, load_sites
 from store import ACTIONS, READ, Store, template, uid
 
@@ -175,6 +175,8 @@ def create_app(root, demo=False):
         if op == "list":
             return {"items": [dict(id=k, url=v["url"], created=v["created"],
                                    guided=v.get("guided", False), legacyEmail=not v.get("explicitEmail"),
+                                   reports=[e["result"] + " → " + e["recipient"] for e in v["events"]
+                                            if e.get("action") == "copyReport"],
                                    fills=sorted({e["action"] for e in v["events"]
                                                  if e["type"] == "control" and
                                                  e["action"] in ("email", "mail", "password")}))
@@ -195,6 +197,9 @@ def create_app(root, demo=False):
             await recorder.start(owner, tape["url"], tape, x["speed"], data=db.data)
             return {}
         check(recorder.owner == owner, "Recorder session ended.")
+        if op == "inbox":
+            check(recorder.mode == "code", "Inbox is available during code entry only.")
+            return await read_inbox(db.data.get("mail"), x.get("message"))
         if op == "frames":
             # Bind to this specific run, even if the same tab starts another one.
             page = recorder.page

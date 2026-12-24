@@ -1,5 +1,6 @@
 """Inspect the live document and resolve user-approved control actions."""
 
+import asyncio
 import hashlib
 import secrets
 from urllib.parse import urlsplit
@@ -7,6 +8,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error
 
 from engine import check
+from reports import REPORT_FIELDS, copied_result, valid_recipient, deliver
 
 
 # No input values are read. On selection, return the actual matching element,
@@ -70,7 +72,8 @@ SCAN = """wanted => {
     // Keep the original identity for existing recordings.
     const display = name === type && kind === 'button' && (el.title || el.getAttribute('alt') ||
       (el.matches('input:is([type=button],[type=submit],[type=reset])') && el.value));
-    boxes.push({key,x,y,w:right-x,h:bottom-y,kind,name:display ? display.slice(0,80) : name,type,options,
+    const copy = kind==='button' && (/^copy(?: |$)/i.test(name) || el.hasAttribute('data-clipboard-text'));
+    boxes.push({copy,declared:copy ? el.getAttribute('data-clipboard-text') : null,key,x,y,w:right-x,h:bottom-y,kind,name:display ? display.slice(0,80) : name,type,options,
       password:tag==='input' && type==='password' && !el.readOnly,
       email:field && !el.readOnly && ['text','email'].includes(type)});
   }
@@ -91,6 +94,12 @@ class Controls:
         controls = {}
         for box in await self.page.evaluate(SCAN, None):
             key = box.pop("key")
+            declared = box.pop("declared")
+            if declared:
+                for field, values in REPORT_FIELDS.items():
+                    if declared in values:
+                        box["result"] = copied_result(field, declared)
+                        break
             ident = hashlib.sha256(key.encode()).hexdigest()
             controls[ident] = (key, dict(box, id=ident))
         return controls
@@ -110,7 +119,17 @@ class Controls:
         try:
             el = handle.as_element()
             check(el and self.page.url == event["url"], "Page changed. Select again.")
-            if action == "promptCode":
+            if action == "copyReport":
+                config = self.data.get("smtp")
+                check(config and box.get("result") and box["result"] == event["result"])
+                check(valid_recipient(event["recipient"]))
+                await el.click(timeout=2500)
+                try:
+                    await asyncio.to_thread(deliver, dict(config, recipient=event["recipient"]),
+                                            box["result"], secrets.token_hex(16), recorder=True)
+                except Exception:
+                    raise RuntimeError("SMTP delivery unconfirmed. Check the inbox before retrying.") from None
+            elif action == "promptCode":
                 check(box["kind"] == "field" and box["type"] in ("text", "tel", "number"))
                 await el.fill(event["value"], timeout=2500)
             elif action in ("email", "mail"):
@@ -140,6 +159,9 @@ def control_event(raw):
     action = raw["action"]
     check(isinstance(action, str) and len(action) <= 12)
     event = dict(type="control", id=raw["id"], action=action)
+    if action == "copyReport":
+        check(valid_recipient(raw["recipient"]) and isinstance(raw["result"], str))
+        event.update(recipient=raw["recipient"], result=raw["result"])
     if action == "password":
         check(isinstance(raw["vault"], str))
         event["vault"] = raw["vault"]

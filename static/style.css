@@ -1279,3 +1279,8 @@ input[type=checkbox] {
 #touchloop:has(#tl-code:not([hidden])) .tl-mode { flex-wrap: wrap }
 #touchloop:has(#tl-code:not([hidden])) #tl-address { width: 100% }
 #touchloop #tl-code { min-width: 110px }
+#tl-inbox { width: 100%; min-width: 0; overflow-wrap: anywhere }
+#tl-messages { max-height: 19dvh; overflow: auto; font-size: 14px }
+#tl-messages button { display: block; text-align: left; white-space: normal; width: 100%; margin: 4px 0 }
+#tl-messages pre { white-space: pre-wrap; user-select: text; font: inherit }
+#touchloop #tl-recipient { width: 100% }

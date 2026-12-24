@@ -1,4 +1,4 @@
-"""Optional private-mode providers. No message content or third-party form access."""
+"""Optional private-mode providers. Message text is available only on request during verification."""
 
 import asyncio
 import re
@@ -184,3 +184,26 @@ class Providers:
             )
             self.alert = ""
             self.store.save()
+
+async def read_inbox(mail, message_id=None):
+    """Return only display text. Never save messages or render remote markup."""
+    check(mail, "Connect Mail.tm under Inboxes first.")
+    if message_id is not None:
+        check(isinstance(message_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", message_id))
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            auth = await client.post(MAIL + "/token", json={k: mail[k] for k in ("address", "password")})
+            auth.raise_for_status()
+            headers = {"Authorization": "Bearer " + auth.json()["token"]}
+            path = "/messages/" + message_id if message_id else "/messages"
+            response = await client.get(MAIL + path, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            if message_id:
+                return {"text": (data.get("text") or "No plain text available.")[:32000]}
+            return {"messages": [dict(id=m["id"], sender=m["from"]["address"][:254],
+                                      subject=(m.get("subject") or "(No subject)")[:200],
+                                      date=m.get("createdAt", "")[:19])
+                                 for m in data["hydra:member"][:15]]}
+    except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
+        raise ValueError("Mail.tm unavailable. Refresh the inbox to retry.") from None
