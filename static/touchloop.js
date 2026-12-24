@@ -425,7 +425,7 @@ function mountTouchloop() {
       copyReport:'Click this button and open a draft. Sending requires confirmation every time.',
       click:target.copy ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : '',
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
-      freshDuck:'For opted-in test sites. Creates one temporary DuckMail inbox per run. Access ends when the run closes.',
+      freshDuck:'One inbox per run. For DNS setup, add a TXT record named _relay-recorder.' + host + ' with value relay-duckmail=allow. Existing file opt-ins still work.',
       email:'This address has no public inbox. ' + (S.mail ? 'Choose the connected inbox to receive mail.' : 'Connect an inbox under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',

@@ -15,7 +15,9 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
         self.paths = []
 
         def respond(req):
-            self.assertEqual(str(req.url.copy_with(path="/")), getattr(self, "expected", "https://api.mail.tm") + "/")
+            self.assertEqual(str(req.url.copy_with(path="/", query=None)), getattr(self, "expected", "https://api.mail.tm") + "/")
+            if req.url.host == "dns.google":
+                self.assertEqual(dict(req.url.params), {"name":"_relay-recorder.stage.example", "type":"TXT"})
             self.paths.append(req.url.path)
             status, data = self.responses[req.url.path]
             return httpx.Response(status, json=data)
@@ -84,7 +86,25 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
         page.evaluate_handle = AsyncMock(return_value=element)
         controls = Controls(page, {})
         controls.scan = AsyncMock(return_value={"x": ("key", {"email": True})})
-        with patch("controls.site_permission", return_value=False), patch("controls.create_mailbox") as create:
+        with patch("controls.duckmail_permission", return_value=False), patch("controls.create_mailbox") as create:
             with self.assertRaises(InboxError):
                 await controls.apply(dict(id="x", action="freshDuck", url=page.url))
             create.assert_not_called()
+
+    @patch("controls.site_permission", return_value=False)
+    async def test_duckmail_dns(self, marker):
+        from controls import duckmail_permission
+        record = dict(name="_relay-recorder.stage.example.", type=16, data='"relay-duckmail=allow"')
+        url = "https://stage.example/signup"
+        self.expected = "https://dns.google"
+        for status, row, expected in [
+            (0, record, True), (3, record, False),
+            (0, dict(record, name="_relay-recorder.example."), False),
+            (0, dict(record, type=5), False),
+            (0, dict(record, data="relay-duckmail=allow-extra"), False),
+        ]:
+            self.responses["/resolve"] = 200, dict(Status=status, Answer=[row])
+            self.assertEqual(await duckmail_permission(url), expected)
+        self.responses["/resolve"] = 503, {}
+        self.assertFalse(await duckmail_permission(url))
+        self.assertFalse(await duckmail_permission("http://stage.example/"))
