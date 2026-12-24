@@ -111,25 +111,43 @@ async def account_details(page):
     return result
 
 
-async def register(page, site, selector, details=None):
-    config = site["signup"]
-    address = f"relay-{secrets.token_hex(12)}@relay.test"
-    origin = urlsplit(site["url"])[:2]
+async def restrict_page(page, url, *, recorder=None):
+    origin = urlsplit(url)[:2]
 
     async def restrict(route):
         req = route.request
-        if urlsplit(req.url)[:2] != origin or req.method not in ("GET", "POST"):
+        if urlsplit(req.url)[:2] != origin:
+            if recorder and recorder.interactive:
+                return await recorder.asset(route)
+            return await route.abort()
+        if req.method not in ("GET", "POST"):
             return await route.abort()
         # Inspect redirects before the browser can forward form data off site.
-        response = await route.fetch(max_redirects=0, timeout=10000)
+        try:
+            response = await route.fetch(max_redirects=0, timeout=10000)
+        except Error:
+            return await route.abort()
         location = response.headers.get("location")
         if location and urlsplit(urljoin(req.url, location))[:2] != origin:
             return await route.abort()
+        if (recorder and req.resource_type == "document" and req.frame == page.main_frame
+                and response.ok):
+            enabled = recorder.site_enabled or response.headers.get("x-relay-recorder", "").strip().lower() == "allow"
+            if recorder.interactive and not enabled:
+                return await route.abort()
+            if not recorder.session and enabled and (urlsplit(req.url).path or "/") == (urlsplit(url).path or "/"):
+                recorder.interactive = True
         await route.fulfill(response=response)
 
     await page.context.route("**/*", restrict)
     await page.context.route_web_socket("**/*", lambda ws: ws.close())
     page.set_default_timeout(10000)
+
+
+async def register(page, site, selector, details=None):
+    config = site["signup"]
+    address = f"relay-{secrets.token_hex(12)}@relay.test"
+    await restrict_page(page, site["url"])
     step = "connecting to Mailpit"
     try:
         async with httpx.AsyncClient(base_url=MAILPIT, trust_env=False, timeout=4) as mail:

@@ -16,6 +16,8 @@ from fastapi.staticfiles import StaticFiles
 
 from engine import MODES, Engine, check, get, step_of, validate
 from registration import dashboard_site
+from recorder import Recorder
+from playwright.async_api import Error as BrowserError
 from reports import REPORT_FIELDS, configure, copied_result, deliver, valid_recipient
 from services import Providers
 from site_checks import check_site, load_sites
@@ -38,6 +40,7 @@ def create_app(root, demo=False):
     db = Store(root)
     sites = {} if demo else load_sites(Path(root).parent / "sites.json")
     engine = Engine(db, demo=demo)
+    recorder = Recorder()
     external = Providers(db)
     mutex = asyncio.Lock()
     sessions = {}
@@ -52,6 +55,7 @@ def create_app(root, demo=False):
             external.listen()
 
     async def lock():
+        await recorder.close()
         await external.stop()
         await engine.shutdown()
         db.lock()
@@ -137,6 +141,9 @@ def create_app(root, demo=False):
             if github
             else None,
             latestSignup=data.get("latestSignup") if not demo else None,
+            recording=recorder.summary(),
+            recordings=[dict(id=item["id"], name=item["name"], url=item["url"],
+                             count=len(item["steps"])) for item in data.get("recordings", [])],
             signupSites=[name for name, site in sites.items() if "signup" in site],
             sites={name: data.get("checks", {}).get(name) for name in sites},
             device=external.device,
@@ -146,7 +153,20 @@ def create_app(root, demo=False):
     async def dispatch(action, x):
         d = db.data
         r = engine.active
-        if action == "save":
+        if recorder.session:
+            check(action not in ("begin", "check", "register", "sitecheck", "quickSignup"),
+                  "Finish the site recording in Live recorder first.")
+        if action == "recorder":
+            check(not demo and not engine.active, "Use an idle private workspace.")
+            try:
+                frame = await recorder.command(x["op"], x, d.setdefault("recordings", []))
+            except BrowserError:
+                raise ValueError("Browser action failed. Check the URL or refresh the view.") from None
+            if frame is not None:
+                return frame
+            if x["op"] not in ("save", "delete"):
+                return snapshot()
+        elif action == "save":
             inp = x["flow"]
             check(
                 inp["site"] in ("orbit", "grove")

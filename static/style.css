@@ -1216,3 +1216,13 @@ input[type=checkbox] {
     max-width: 320px
   }
 }
+
+.publicPreview { padding: 8px; min-width: 0 }
+.previewScroll { max-height: 70vh; overflow: auto; border-radius: 8px; background: white }
+.previewScroll img { display: block; width: 100%; height: auto }
+.previewScroll.zoomed img { width: 200%; max-width: none }
+.previewScroll { contain: inline-size; max-width: 100% }
+
+.livePreview { contain: inline-size; overflow: auto; max-height: 74vh }
+.livePreview .frame { max-width: 390px; touch-action: auto }
+.livePreview.magnified .frame { width: 200%; max-width: 780px }

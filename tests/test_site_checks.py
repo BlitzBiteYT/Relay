@@ -41,6 +41,8 @@ class SiteChecks(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(check.status_code, 400)
                 signup = await client.post("/api/register", json={"name": "Test"})
                 self.assertEqual(signup.status_code, 400)
+                live = await client.post("/api/recorder", json={"op": "start", "url": "https://example.org"})
+                self.assertEqual(live.status_code, 400)
 
     async def test_single_field(self):
         async def respond(reader, writer):

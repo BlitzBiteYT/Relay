@@ -14,6 +14,27 @@ On first launch, choose a private passphrase of at least 16 characters at the te
 
 The launch command checks the encrypted vault for outbound SMTP settings and prompts for them if needed. Use your sending provider's SMTP server and app password. Press Enter for the default workflow recipient if you only use dashboard signups. The dashboard email overrides it for a single signup. The launcher reuses a local Mailpit or starts the installed binary for the session. Follow the Mailpit routing instructions below before registering.
 
+### Record your own site
+
+1. Unlock the private dashboard and open **Live recorder → Record my site**. Paste a public HTTPS URL you own, such as `https://staging.example.com/signup`. Use a direct URL without credentials, custom port, query or fragment. No sites.json entry or outbound SMTP login is needed.
+2. Tap outlined links, buttons and form controls in the VM browser. Use the arrow buttons to scroll. **Refresh view** updates the screenshot without reloading the site. Actions happen immediately, including form submissions.
+3. Use disposable test text only. For an unrecognized text field, **Fill with** lets you choose a generated test email, generated password or Mailpit code instead. For codes, route staging mail to this VM's Mailpit first. The sender domain must match the starting hostname and the recipient must be the @relay.test address generated in this session.
+4. Choose **Save recording** and name it. **Replay** repeats the steps in a fresh browser, including any submissions. It stops if a recorded control cannot be matched. Review the resulting page before closing. Closing without saving discards the unsaved steps.
+
+The private vault stores the starting URL, control selectors, labels, selected options and ordinary test text. Keep secrets out of these. Generated credentials and Mailpit codes are filled at runtime. The browser uses a single tab with same-origin GET and POST requests. Cross-origin assets, SSO, embedded frames, file uploads, WebSockets and custom canvas controls may prevent recording. The recorder refreshes after each step. Dynamic layouts or changing control labels may require a new recording. The demo only supports the offline workflows.
+
+**Interactive preview** keeps the recorder browser open as you navigate. For sites that use external assets, download [relay-recorder.txt](static/relay-recorder.txt) from **Record my site** and serve it once per hostname at `https://your-host/.well-known/relay-recorder.txt`. Return the file directly with HTTP 200, without redirects or HTML. Keep it there while recording is enabled. Relay checks it automatically on each new recording and replay. Removing it disables this option for future sessions.
+
+Alternatively, return this HTTP response header on every HTML page in the recording.
+
+```http
+X-Relay-Recorder: allow
+```
+
+Start a new recording after enabling either option. Relay switches to a 390 × 844 viewport and allows anonymous HTTPS requests for external scripts, stylesheets, fonts and images. Other requests remain limited to the starting origin. Use **Interactive preview** to refresh the current view, **Zoom in** for small controls and the arrows to scroll. Tap an outlined field, type test text and press Enter or **Apply and record**. Save as usual. Replay requires the site to keep opting in. External authentication pages, CAPTCHA challenges and cross-origin frames are outside this recorder.
+
+On sites with neither option, **Page preview** displays a separate read-only mobile snapshot of the original URL. Relay tries it automatically after a blank recording frame. Public scripts, styles, images and fonts may load from other HTTPS hosts. The preview uses no recorder cookies or saved steps, blocks form submissions and closes after capture. Zoom or scroll to inspect the image. **Refresh view** returns to the recorder. Use **Open original page in browser** for interactive third-party pages.
+
 ### Two-field signup
 
 In **Accounts → New signup test**, enter the HTTPS signup URL of your staging site and the report email, then choose **Register and email report**. Each click runs once. The optional **Copy result and email** menu defaults to Status and can select Plan, Renewal, Region, Notifications or Alert. The latest report appears on Accounts. The email body and `relay-signup.txt` contain the site hostname, UTC time, verification outcome, selected result and available plan, region and renewal. The existing workflow email step also attaches its result as `relay-result.txt`. SMTP acceptance does not guarantee inbox delivery.

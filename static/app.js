@@ -251,10 +251,197 @@ function editStep(i) {
   $('#op').onchange = () => $('#settings').innerHTML = stepInput($('#op').value)
 }
 
+function siteLibrary() {
+  if (S.demo) return '';
+  return '<div class="card pad stack"><h3>Your websites</h3><p>Start from an HTTPS page on a site you own. Actions run on the real page.</p>' +
+    btn('recOpen', 'Record my site', 'rec', 'primary') +
+    S.recordings.map(item => '<div class="stack"><b>' + esc(item.name) + '</b><small>' +
+      esc(item.url) + ' · ' + item.count + ' steps</small><div class="row">' +
+      btn('recReplay', 'Replay', 'play', 'soft', item.id) +
+      btn('recDelete', 'Delete', 'x', 'small', item.id) + '</div></div>').join('') +
+      '</div><h2>Offline workflows</h2>'
+}
+
+function siteStudio(recording) {
+  return head('Live recorder', recording.url, btn('recSave', 'Save recording', 'check', 'primary') +
+    btn('recStop', 'Close', 'x')) +
+    '<div class="editor"><div class="stack"><div class="card"><div class="row wrap wf-foot">' +
+    plain('recUp', 'up', 'Scroll up') + plain('recDown', 'down', 'Scroll down') +
+    btn('recRefresh', 'Refresh view', 'eye', 'small') +
+    btn('recPreview', recording.interactive ? 'Interactive preview' : 'Page preview', 'grid', 'small') +
+    (recording.interactive ? btn('recLiveZoom', 'Zoom in', 'plus', 'small') : '') +
+    '</div><div id="siteView" class="frame boxes" aria-live="polite">Loading browser…</div>' +
+    '<div class="pad"><a target="_blank" rel="noopener noreferrer" href="' + esc(recording.url) + '">Open original page in browser ↗</a>' +
+    '<small> Separate session · actions here won’t be recorded.</small></div></div>' +
+    '<div class="note" id="recHelp">Tap an outlined control to interact. Use disposable test data only. Actions can submit forms and change this site.</div></div>' +
+    '<div class="card pad stack"><h3>' + esc(recording.status) + '</h3>' +
+    recording.steps.map((step, i) => '<div>' + (i+1) + '. ' + esc(step.kind) + ' · ' + esc(step.label) + '</div>').join('') +
+    '</div></div>'
+}
+
+let siteTargets = [], frameRequest = 0;
+
+async function blankFrame(src) {
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = 140;
+  canvas.height = 135;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  for (let i = 4; i < pixels.length; i += 4) {
+    if (Math.abs(pixels[i] - pixels[0]) > 10 ||
+        Math.abs(pixels[i+1] - pixels[1]) > 10 ||
+        Math.abs(pixels[i+2] - pixels[2]) > 10) return false;
+  }
+  return true
+}
+async function sitePreview() {
+  if (S.recording?.interactive) return siteFrame('preview');
+  const el = $('#siteView');
+  if (!el) return;
+  const request = ++frameRequest;
+  siteTargets = [];
+  el.className = 'publicPreview';
+  $('#recHelp').textContent = 'Read-only preview. To enable interactive preview on your site, upload the file under Record my site and start again.';
+  el.parentElement.querySelectorAll('[data-a="recUp"],[data-a="recDown"]').forEach(b => b.disabled = true);
+  el.innerHTML = '<div class="note">Loading mobile preview…</div>';
+  try {
+    const result = await api('recorder', {op:'preview', session:S.recording.id});
+    if (!result || !el.isConnected || request !== frameRequest) return;
+    const src = 'data:image/jpeg;base64,' + result.image;
+    if (await blankFrame(src)) throw Error('No visible content.');
+    if (!el.isConnected || request !== frameRequest) return;
+    el.innerHTML = '<div class="between wf-foot"><b>Read-only preview</b>' +
+      btn('recZoom', 'Zoom in', 'plus', 'small') +
+      '</div><div class="previewScroll"><img alt="Mobile page preview"></div>';
+    el.querySelector('img').src = src
+  } catch (error) {
+    if (request === frameRequest) el.textContent = 'Preview unavailable. Open the original page below to view it directly.'
+  }
+}
+
+async function siteFrame(op = 'frame') {
+  const el = $('#siteView');
+  if (!el) return;
+  try {
+    const request = ++frameRequest;
+    const session = S.recording.id;
+    const active = () => el.isConnected && request === frameRequest && S?.recording?.id === session;
+    siteTargets = [];
+    const live = S.recording.interactive;
+    el.className = live ? 'livePreview' : 'frame boxes';
+    if (live) $('[data-a="recLiveZoom"]').textContent = 'Zoom in';
+    el.parentElement.querySelectorAll('[data-a="recUp"],[data-a="recDown"]').forEach(b => b.disabled = false);
+    $('#recHelp').textContent = 'Tap outlined controls to record actions. Use disposable test data only. Actions can submit forms and change this site.';
+    if (live) $('#recHelp').textContent = 'Interactive preview · Tap an outlined control to record it. Test text is saved. Never type secrets.';
+    el.textContent = 'Loading browser…';
+    let result;
+    for (const delay of [0, 500, 1200, 2200]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (!active()) return;
+      result = await api('recorder', {op, session});
+      if (!result || !active()) return;
+      const blank = await blankFrame('data:image/jpeg;base64,' + result.image);
+      if (!active()) return;
+      if (!blank) break;
+      if (delay === 2200) {
+        if (!live) return sitePreview();
+        el.textContent = 'No visible content yet. Refresh the view or open the original page.';
+        return
+      }
+      el.textContent = 'Waiting for the page to render…'
+    }
+    siteTargets = result.boxes;
+    const {width, height} = result.viewport || {width:560, height:540};
+    const surface = live ? document.createElement('div') : el;
+    if (live) {
+      surface.className = 'frame boxes';
+      el.replaceChildren(surface)
+    }
+    surface.innerHTML = '<img alt="Site browser" draggable="false" src="data:image/jpeg;base64,' + result.image + '">' +
+      result.boxes.map((box, i) => '<button class="hit" data-a="recTap" data-id="' + i +
+        '" title="' + esc(box.label) + '" aria-label="' + esc(box.label) +
+        '" style="left:' + 100*box.x/width + '%;top:' + 100*box.y/height + '%;width:' + 100*box.w/width + '%;height:' + 100*box.h/height + '%"></button>').join('')
+  } catch (error) {
+    el.textContent = 'Could not display the page. Try Refresh view or open the original page. ' + error.message
+  }
+}
+
+async function recorderAction(a, id) {
+  const run = (op, data={}) => send('recorder', {op, session:S.recording?.id, ...data}, 'studio');
+  if (a === 'recOpen') {
+    popup('Record my site', '<label>Starting URL<input id="recURL" type="url" required placeholder="https://staging.example.com/signup"></label><p>Enter a page on your site. Recording starts when it opens.</p><details><summary>Enable interactive preview for external assets</summary><p>Upload <a href="/static/relay-recorder.txt" download="relay-recorder.txt">relay-recorder.txt</a> to <code>/.well-known/relay-recorder.txt</code> on your site once. Relay checks it automatically.</p></details><p id="recLoading" role="status"></p>' +
+      btn('recStart', 'Start recording', 'play', 'primary'));
+    $('#recURL').focus();
+    $('#recURL').onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        $('[data-a="recStart"]').click()
+      }
+    };
+  } else if (a === 'recStart') {
+    const input = $('#recURL'), status = $('#recLoading');
+    if (input.value.trim() && !input.value.includes('://')) input.value = 'https://' + input.value.trim();
+    if (!input.reportValidity()) return;
+    status.textContent = 'Opening site…';
+    try { await run('start', {url:input.value}) }
+    finally { status.textContent = '' }
+  } else if (a === 'recSave') {
+    popup('Save recording', '<label>Name<input id="recName" maxlength="60"></label>' + btn('recFinish', 'Save', 'check', 'primary'))
+  } else if (a === 'recFinish') return run('save', {name:$('#recName').value});
+  else if (a === 'recStop') {
+    if (confirm('Close the browser and discard unsaved steps?')) return run('stop')
+  } else if (a === 'recReplay') {
+    if (confirm('Replay all steps in a fresh browser? This can submit forms again.')) {
+      popup('Replaying recording', '<p>Waiting for the site…</p>');
+      try { await run('replay', {key:id}) } finally { modal.close() }
+    }
+  } else if (a === 'recDelete') {
+    if (confirm('Delete this recording?')) return run('delete', {key:id})
+  } else if (a === 'recPreview') return sitePreview();
+  else if (a === 'recLiveZoom') {
+    const zoom = $('#siteView').classList.toggle('magnified');
+    $('[data-a="recLiveZoom"]').textContent = zoom ? 'Fit width' : 'Zoom in'
+  } else if (a === 'recZoom') {
+    const zoom = $('.previewScroll').classList.toggle('zoomed');
+    $('[data-a="recZoom"]').textContent = zoom ? 'Fit width' : 'Zoom in'
+  } else if (a === 'recRefresh') return siteFrame();
+  else if (a === 'recUp' || a === 'recDown') return run('scroll', {value:a === 'recUp' ? -380 : 380});
+  else if (a === 'recTap') {
+    const box = siteTargets[id];
+    if (box.kind === 'click') return run('tap', {key:box.id});
+    const fields = {
+      fill:'<label>Fill with<select id="recRole"><option value="fill">Test text</option><option value="email">Generated email</option><option value="password">Generated password</option><option value="code">Mailpit code</option></select></label><label>Test text (saved with recording)<input id="recValue" maxlength="200"></label><p>Never enter secrets or personal data.</p>',
+      select:'<select id="recValue">' + options(box.choices) + '</select>',
+      email:'<p>Use a fresh @relay.test address for this browser session.</p>',
+      password:'<p>Use a generated temporary password for this session.</p>',
+      code:'<p>Wait up to 30 seconds for a test code from this site in Mailpit.</p>'
+    };
+    popup(box.label, fields[box.kind] + btn('recFill', 'Apply and record', 'check', 'primary', box.id));
+    if ($('#recRole') && S.recording.interactive) {
+      $('#recValue').focus();
+      $('#recValue').onkeydown = e => {
+        if (e.key === 'Enter' && !e.isComposing) {
+          e.preventDefault();
+          $('[data-a="recFill"]').click()
+        }
+      }
+    }
+    if ($('#recRole')) $('#recRole').onchange = e => {
+      $('#recValue').disabled = e.target.value !== 'fill';
+      if ($('#recValue').disabled) $('#recValue').value = ''
+    }
+  } else if (a === 'recFill') return run('tap', {key:id, role:$('#recRole')?.value, value:$('#recValue')?.value})
+}
+
 function studio() {
+  if (S.recording) return siteStudio(S.recording);
   const r = S.active;
   if (!r) return head('Live recorder', 'Select a test workflow and explore its browser controls.', btn('new', 'New workflow', 'plus', 'primary')) +
-    '<div class="stack">' + (S.runs.length ? '<div class="card pad between"><div class="row wrap">' + stage(S.runs[0]) + '<b>' + esc(S.runs[0].flow.name) + '</b><span class="muted">' + esc(S.runs[0].message) + '</span></div>' + btn('detail', 'View results', 'arrow', 'link', S.runs[0].id) + '</div>' : '') + '<div class="note">Record captures actions in order. Use the menu on a workflow to map controls, browse freely or preview saved hitboxes.</div>' + cards(S.flows) + '</div>';
+    '<div class="stack">' + siteLibrary() + (S.runs.length ? '<div class="card pad between"><div class="row wrap">' + stage(S.runs[0]) + '<b>' + esc(S.runs[0].flow.name) + '</b><span class="muted">' + esc(S.runs[0].message) + '</span></div>' + btn('detail', 'View results', 'arrow', 'link', S.runs[0].id) + '</div>' : '') + '<div class="note">Record captures actions in order. Use the menu on a workflow to map controls, browse freely or preview saved hitboxes.</div>' + cards(S.flows) + '</div>';
   const live = ['challenge', 'interactive', 'paused'].includes(r.state);
   const info = {
     record: 'Tap the highlighted controls to record actions. Scroll with the wheel, a swipe or the arrows.',
@@ -387,7 +574,7 @@ function render() {
     vault,
     settings
   })[page]();
-  if (page === 'studio') refreshFrame()
+  if (page === 'studio') S.recording ? siteFrame() : refreshFrame()
 }
 
 function alerts() {
@@ -437,6 +624,7 @@ function assign(op) {
   popup(S.ops[op], stepInput(op) + '<label>Label for this control<input id="role" maxlength="40" value="' + esc(S.active.flow.labels[op] || S.ops[op]) + '"></label>' + btn('assign', 'Apply', 'check', 'primary', op))
 }
 async function action(a, id) {
+  if (/^rec[A-Z]/.test(a)) return recorderAction(a, id);
   const r = S.active,
     flow = S.flows.find(f => f.id === id),
     i = Number(id);
