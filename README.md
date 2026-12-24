@@ -13,6 +13,10 @@ Unlock the private workspace and open **Live recorder** at `/#studio`. Finish an
 3. **Save** stores gestures, URLs, scroll positions and timings in the encrypted vault. Screenshots, typed text and the browser profile are excluded. URLs can contain secrets, so avoid sensitive pages. **Stop** discards the session. Leaving the recorder also discards unsaved gestures.
 4. Select a recording, choose 0.5×, 1× or 2× and press **Replay**. Confirm only when safe. Playback repeats real actions, including submissions. **Stop** interrupts playback, and **×** deletes the selected recording.
 
+### Single verification field
+
+In Outline controls, tap a single text, telephone or number input and choose **Verification code · Ask me each run**. Paste a fresh code from your inbox and tap **Fill code**. Replay pauses for another code. Use 4–16 letters, digits or hyphens. The step stores the target field without the entered value. The destination site receives the code and may immediately submit it.
+
 ### Manual CAPTCHA checkpoints
 
 Tap a recognized CAPTCHA to pause. When **CAPTCHA · Paused** appears, complete the challenge yourself in the live preview and press **Resume**. Relay saves a checkpoint and excludes taps and swipes made during the pause. Replay waits at that checkpoint for you to complete verification again. The alert appears inside the open dashboard.

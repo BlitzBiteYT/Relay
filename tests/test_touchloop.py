@@ -108,6 +108,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             <button id="go" onclick="window.done=true">Continue</button>
                             <div role="menuitem" style="height:70px" onclick="window.menu=true">Menu</div>
                             <button aria-label="CAPTCHA" onclick="window.verified=true">Human check</button>
+                            <input id="otp" type="text" autocomplete="one-time-code">
                             <div style="height:200px" onclick="window.missed=true">Background</div>"""
                         await site.route("**/*", lambda r: r.fulfill(content_type="text/html", body=form if guided else """
                             <style>body{margin:0;height:3600px}button{width:100%;height:200px}</style>
@@ -147,7 +148,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                 await page.select_option("#tl-action", value)
                                 await page.click("#tl-apply")
 
-                            await tap(550)
+                            await tap(620)
                             await page.wait_for_timeout(200)
                             self.assertFalse(await page.is_visible("#tl-choice"))
                             self.assertFalse(await pages[0].evaluate("!!window.missed"))
@@ -189,6 +190,14 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                 await page.get_by_text("CAPTCHA · Paused").wait_for(state="hidden")
 
                             await verify(pages[0])
+                            async def enter_code(site, value):
+                                await page.fill("#tl-code", value)
+                                await page.click("#tl-enter")
+                                await page.wait_for_selector("#tl-code", state="hidden")
+                                self.assertEqual(await site.input_value("#otp"), value)
+
+                            await assign(520, "promptCode")
+                            await enter_code(pages[0], "012345")
                             await assign(250, "next")
                             await pages[0].wait_for_function("window.done",timeout=3000)
                             await page.click("#tl-save")
@@ -196,6 +205,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await page.click("#tl-play")
                             await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=15000)
                             await verify(pages[1])
+                            await enter_code(pages[1], "654321")
                             self.assertTrue(await pages[1].evaluate("window.menu"))
                             await page.get_by_text("Replay finished").wait_for(timeout=15000)
                             self.assertTrue(await pages[1].evaluate("window.done"))
@@ -207,10 +217,12 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                 self.assertNotEqual(replayed, email)
                             tape = next(iter(app.state.engine.data["touchloop"].values()))
                             self.assertEqual([e["type"] for e in tape["events"]],
-                                             ["control","control","control","manual","control"])
+                                             ["control","control","control","manual","control","control"])
                             records = str(app.state.engine.data["touchloop"])
                             self.assertNotIn(secret, records)
                             self.assertNotIn(email, records)
+                            self.assertNotIn("012345", records)
+                            self.assertNotIn("654321", records)
                             self.assertFalse(errors)
                             await browser.close()
                             return

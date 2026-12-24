@@ -110,7 +110,10 @@ class Controls:
         try:
             el = handle.as_element()
             check(el and self.page.url == event["url"], "Page changed. Select again.")
-            if action in ("email", "mail"):
+            if action == "promptCode":
+                check(box["kind"] == "field" and box["type"] in ("text", "tel", "number"))
+                await el.fill(event["value"], timeout=2500)
+            elif action in ("email", "mail"):
                 check(box["email"])
                 mail = self.data.get("mail")
                 check(action == "email" or mail, "Connect a temporary mailbox first.")

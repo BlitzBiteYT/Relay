@@ -13,6 +13,8 @@ function touchStudio() {
       <canvas width="390" height="844" hidden aria-label="Live website"></canvas>
     </div>
     <div class="tl-mode"><label><input id="tl-guided" type="checkbox"> Outline controls</label>
+      <input id="tl-code" type="password" autocomplete="off" aria-label="Verification code" placeholder="Paste fresh code" maxlength="16" hidden>
+      <button id="tl-enter" hidden>Fill code</button>
       <button id="tl-manual" hidden>CAPTCHA</button><small id="tl-address">Free gestures</small></div>
     <dialog id="tl-choice">
       <h3 id="tl-target"></h3><p id="tl-origin"></p>
@@ -60,12 +62,22 @@ function mountTouchloop() {
       manual.disabled = true;
     }
   };
+  const code = $('#tl-code'), enter = $('#tl-enter');
+  enter.onclick = () => {
+    if (mode !== 'code' || !code.value.trim() || enter.disabled) return;
+    events.push({type:'enterCode', value:code.value.trim()});
+    code.value = '';
+    enter.disabled = true;
+  };
   function controls(next, message) {
+    code.hidden = enter.hidden = next !== 'code';
+    code.value = '';
+    enter.disabled = false;
     mode = next;
     manual.hidden = !['manual','recording'].includes(mode);
     manual.disabled = false;
     manual.textContent = mode === 'manual' ? 'Resume' : 'CAPTCHA';
-    box.toggleAttribute('data-manual', mode === 'manual');
+    box.toggleAttribute('data-manual', ['manual','code'].includes(mode));
     status.setAttribute('role', mode === 'manual' ? 'alert' : 'status');
     status.textContent = message;
     const active = mode !== 'idle';
@@ -76,7 +88,7 @@ function mountTouchloop() {
       paint();
     }
     record.hidden = active;
-    stop.hidden = !['recording', 'playing', 'manual'].includes(mode);
+    stop.hidden = !['recording', 'playing', 'manual', 'code'].includes(mode);
     save.hidden = mode !== 'recording';
     save.disabled = pointer !== null || !events.length && !seen;
     tapes.disabled = speed.disabled = play.disabled = del.disabled = active || !tapes.value;
@@ -177,13 +189,19 @@ function mountTouchloop() {
           // Ordinary ticks also carry images if streaming is blocked or stalls.
           streamFrames(stream).catch(() => { stream.last = -Infinity; });
         }
-        if (data.mode === 'manual' && mode !== 'manual') {
+        if (data.mode === 'code' && mode !== 'code') {
+          pausedAt = performance.now();
+          pointer = pending = down = finish = null;
+          events.length = 0;
+          choice.close();
+          controls('code', 'Enter a fresh verification code');
+        } else if (data.mode === 'manual' && mode !== 'manual') {
           pausedAt = performance.now();
           pointer = pending = down = finish = null;
           events.length = 0;
           choice.close();
           controls('manual', 'CAPTCHA · Paused');
-        } else if (mode === 'manual' && data.mode !== 'manual') {
+        } else if (['manual','code'].includes(mode) && data.mode !== mode) {
           start += performance.now() - pausedAt;
           controls(data.mode, 'Continuing…');
         }
@@ -197,7 +215,8 @@ function mountTouchloop() {
           break;
         }
         count = data.count;
-        if (mode === 'manual') {
+        if (mode === 'code' && data.notice) enter.disabled = false;
+        if (mode === 'manual' || mode === 'code') {
           await new Promise(resolve => setTimeout(resolve, events.length ? 0 : 20));
           continue;
         } else if (op === 'record' && full()) {
@@ -291,6 +310,7 @@ function mountTouchloop() {
         if (S.mail?.address) option('mail','Email · Connected Mail.tm inbox');
         option('email','Test only · @relay.test');
       }
+      if (['text','number','tel'].includes(b.type)) option('promptCode','Verification code · Ask me each run');
       if (b.password) option('password','Password · From vault');
       option('focus','Field · Focus only');
       if (!b.password && b.type !== 'email') action.value = 'focus';
@@ -307,6 +327,7 @@ function mountTouchloop() {
       email:'This address has no public inbox. ' + (S.mail ? 'Choose Connected Mail.tm inbox to receive mail.' : 'Connect Mail.tm under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',
+      promptCode:'Paste a fresh code from your inbox each time. Relay saves only this step.',
       focus:'Focuses this field without entering text.'
     })[key] || 'Apply performs this action on the live site.';
     apply.disabled = !key || (key === 'password' && !password.value);

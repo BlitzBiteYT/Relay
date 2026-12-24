@@ -1276,3 +1276,6 @@ input[type=checkbox] {
 #touchloop[data-manual] .tl-mode label { display: none }
 #touchloop[data-manual] #tl-stage { border: 2px solid var(--brand) }
 #touchloop[data-manual] #tl-manual { background: var(--brand); color: white }
+#touchloop:has(#tl-code:not([hidden])) .tl-mode { flex-wrap: wrap }
+#touchloop:has(#tl-code:not([hidden])) #tl-address { width: 100% }
+#touchloop #tl-code { min-width: 110px }

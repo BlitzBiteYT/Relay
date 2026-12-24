@@ -144,6 +144,7 @@ class Touchloop:
         self.url = start_url(url)
         self.owner = owner
         self.mode = "playing" if tape else "recording"
+        self.code_target = None
         self.resume = asyncio.Event()
         self.events = []
         self.frame = ""
@@ -195,10 +196,11 @@ class Touchloop:
                 if self.page.url != event["url"]:
                     await self.page.wait_for_url(lambda u: u == event["url"], timeout=6000,
                                                  wait_until="domcontentloaded")
-                if event["type"] == "manual":
+                if event["type"] == "manual" or event.get("action") == "promptCode":
                     paused = time.monotonic()
                     self.resume.clear()
-                    self.mode = "manual"
+                    self.code_target = event if event.get("action") == "promptCode" else None
+                    self.mode = "code" if self.code_target else "manual"
                     await self.resume.wait()
                     start += time.monotonic() - paused
                 elif event["type"] == "scroll":
@@ -230,6 +232,21 @@ class Touchloop:
         check(isinstance(batch, list) and len(batch) <= 80)
         notice = ""
         check(not manual or self.mode == "manual")
+        if self.mode == "code" and batch:
+            if len(batch) == 1 and batch[0]["type"] == "enterCode":
+                value = batch[0].get("value")
+                if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9-]{4,16}", value):
+                    notice = "Enter 4–16 letters, digits or hyphens."
+                else:
+                    try:
+                        await self.controls.apply(dict(self.code_target, value=value))
+                    except (ValueError, Error):
+                        notice = "Cannot fill the selected field. Check the page before retrying."
+                    else:
+                        self.code_target = None
+                        self.mode = "playing" if self.task else "recording"
+                        self.resume.set()
+            batch = []
         if self.mode == "manual":
             # Never persist or replay human verification gestures.
             if manual:
@@ -269,6 +286,12 @@ class Touchloop:
                 check(not self.events or event["ms"] >= self.events[-1]["ms"])
                 check(event["type"] in ("control", "wheel") or (event["type"] == "touchStart") != self.touching)
                 event["url"] = self.page.url
+                if event.get("action") == "promptCode":
+                    self.code_target = event
+                    self.events.append(event)
+                    self.mode = "code"
+                    self.scroll_pending = False
+                    break
                 try:
                     await self.apply(event)
                 except (ValueError, Error):
