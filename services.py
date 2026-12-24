@@ -1,4 +1,4 @@
-"""Optional private-mode providers. Message text is available only on request during verification."""
+"""Optional private-mode providers. Message text is available on request in the private recorder."""
 
 import asyncio
 import re

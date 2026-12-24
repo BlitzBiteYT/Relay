@@ -101,6 +101,13 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_mobile_record_and_replay(self):
         await self.exercise(False)
 
+    def test_connected_replay_override(self):
+        tape = dict(explicitEmail=True, events=[dict(type="control", action=k)
+                    for k in ("email", "freshDuck", "password")])
+        replay = replay_tape(tape, False, {"address":"mock@example.test"}, connected_only=True)
+        self.assertEqual([e["action"] for e in replay["events"]], ["mail","mail","password"])
+        self.assertEqual(tape["events"][1]["action"], "freshDuck")
+
     def test_legacy_email_replay(self):
         tape = dict(events=[dict(type="control", action="email")])
         mail = dict(address="fixture@example.test")
@@ -116,7 +123,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
             inbox.side_effect = [
                 {"messages":[dict(id="msg", sender="test", subject="Verification", date="Today")]},
                 {"text": "<b>Check mail</b>"}
-            ] * 2
+            ] * 3
             await self.exercise(True, "fixture@example.test")
             self.assertEqual(send.call_count, 2)
             for call in send.call_args_list:
@@ -186,6 +193,14 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                     await page.fill("input[name=password]", PHRASE)
                     await page.click("#login button")
                     await page.wait_for_selector("#touchloop")
+                    if mailbox:
+                        await page.click("#tl-toggle-mail")
+                        await page.click("#tl-messages button")
+                        await page.wait_for_selector("#tl-messages pre")
+                        self.assertEqual(await page.text_content("#tl-messages pre"), "<b>Check mail</b>")
+                        await page.check("#tl-reuse")
+                        await page.click("#tl-toggle-mail")
+                        self.assertEqual(await page.text_content("#tl-messages"), "")
                     if not guided:
                         await page.evaluate("location.hash='inbox'")
                         with patch("server.availability", return_value={"DuckMail":"Domains available"}):

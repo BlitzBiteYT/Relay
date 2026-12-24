@@ -1287,3 +1287,10 @@ input[type=checkbox] {
 #tl-review { width: min(430px, 94vw); max-height: 90dvh; overflow: auto }
 #tl-review label { display: block; margin-top: 12px }
 #tl-review textarea { width: 100%; padding: 10px; color: inherit; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; resize: vertical }
+
+#touchloop:has(#tl-inbox:not([hidden])) .tl-mode { flex-wrap: wrap }
+#touchloop #tl-toggle-mail { flex: none }
+#touchloop #tl-reuse-label { white-space: normal; font-size: 13px; padding: 6px 0 }
+#touchloop #tl-reuse { flex: none; width: 17px; height: 17px; accent-color: var(--brand) }
+#tl-inbox .between { gap: 6px }
+#tl-mailbox { min-width: 0; overflow-wrap: anywhere }

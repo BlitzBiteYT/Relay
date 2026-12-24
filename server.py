@@ -37,11 +37,12 @@ def demo_unlock(db):
     db.unlock(path.read_text(), not db.db.execute("SELECT 1 FROM state").fetchone())
 
 
-def replay_tape(tape, use_mailbox, mail):
+def replay_tape(tape, use_mailbox, mail, *, connected_only=False):
     # Older tapes used the same action for default and explicitly chosen test mail.
-    if use_mailbox and not tape.get("explicitEmail"):
+    if connected_only or (use_mailbox and not tape.get("explicitEmail")):
+        replace = ("email", "freshDuck") if connected_only else ("email",)
         tape = dict(tape, events=[
-            dict(e, action="mail") if e["type"] == "control" and e["action"] == "email" else e
+            dict(e, action="mail") if e["type"] == "control" and e["action"] in replace else e
             for e in tape["events"]
         ])
     if any(e["type"] == "control" and e["action"] == "mail" for e in tape["events"]):
@@ -190,12 +191,16 @@ def create_app(root, demo=False):
             return {}
         owner = (token, x["tab"])
         check(isinstance(owner[1], str) and 0 < len(owner[1]) <= 64)
+        if op == "connectedInbox":
+            check(not recorder.owner or recorder.owner == owner, "Another tab owns the recorder.")
+            return await read_inbox(db.data.get("mail"), x.get("message"))
         if op == "record":
             check(len(tapes) < 40, "Delete a recording to make space.")
             await recorder.start(owner, x["url"], guided=x.get("guided") is True, data=db.data)
             return {}
         if op == "play":
-            tape = replay_tape(tapes[x["id"]], x.get("useMailbox") is True, db.data.get("mail"))
+            tape = replay_tape(tapes[x["id"]], x.get("useMailbox") is True, db.data.get("mail"),
+                               connected_only=x.get("connectedOnly") is True)
             await recorder.start(owner, tape["url"], tape, x["speed"], data=db.data)
             return {}
         check(recorder.owner == owner, "Recorder session ended.")

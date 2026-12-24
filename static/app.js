@@ -1029,7 +1029,7 @@ async function init() {
   }
 }
 setInterval(async () => {
-  if (!S || S.locked || busy || modal.open || draft || $('#touchloop[data-active]')) return;
+  if (!S || S.locked || busy || modal.open || draft || $('#touchloop[data-active], #tl-inbox:not([hidden]), #tl-reuse:checked')) return;
   const fast = ['running', 'starting', 'waiting'].includes(S.active?.state);
   if (!fast && Date.now() - (window.lastCheck || 0) < 5000) return;
   window.lastCheck = Date.now();

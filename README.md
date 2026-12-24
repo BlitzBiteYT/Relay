@@ -17,7 +17,9 @@ Unlock the private workspace and open **Live recorder** at `/#studio`. Finish an
 
 In Outline controls, tap a single text, telephone or number input and choose **Verification code · Ask me each run**. Paste a fresh code from your inbox and tap **Fill code**. Replay pauses for another code. Use 4–16 letters, digits or hyphens. The step stores the target field without the entered value. The destination site receives the code and may immediately submit it.
 
-When connected, your inbox lists recent messages in the recorder during the code pause. Tap a message, select and copy the code from its plain text, then paste it into **Verification code**. Use **Refresh** for delayed mail. Relay removes the panel on resume and never saves message bodies in recordings.
+With a mailbox connected under **Inboxes**, tap **Inbox** in Touchloop before recording, while recording or during playback to read messages without leaving the recorder. While idle, check **Use this address for all email steps on next replay** to use the connected address in place of generated addresses for that replay only. The confirmation shows the address and the original recording stays unchanged. During recording, choose **Email · Connected inbox** on the outlined email field.
+
+At a verification pause, Relay automatically displays the inbox used for the current code step. Tap a message, select and copy the code from its plain text, then paste it into **Verification code**. Use **Refresh** for delayed mail. Relay removes the panel on resume and never saves message bodies in recordings.
 
 ### Copy button reports
 

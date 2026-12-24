@@ -13,8 +13,10 @@ function touchStudio() {
       <canvas width="390" height="844" hidden aria-label="Live website"></canvas>
     </div>
     <div class="tl-mode"><label><input id="tl-guided" type="checkbox"> Outline controls</label>
+      <button id="tl-toggle-mail" type="button" aria-expanded="false" aria-controls="tl-inbox" hidden>Inbox</button>
       <section id="tl-inbox" hidden>
         <div class="between"><strong id="tl-mailbox"></strong><button id="tl-refresh">Refresh</button></div>
+        <label id="tl-reuse-label"><input id="tl-reuse" type="checkbox"> Use this address for all email steps on next replay</label>
         <div id="tl-messages"></div>
       </section>
       <input id="tl-code" type="password" autocomplete="off" aria-label="Verification code" placeholder="Paste fresh code" maxlength="16" hidden>
@@ -96,13 +98,25 @@ function mountTouchloop() {
   skip.onclick = () => respond(false);
   confirmSend.onclick = () => respond(true);
   review.oncancel = e => { e.preventDefault(); respond(false); };
+  const toggleMail = $('#tl-toggle-mail'), reuse = $('#tl-reuse');
   let inboxVersion = 0;
+  toggleMail.onclick = () => {
+    ++inboxVersion;
+    inbox.hidden = !inbox.hidden;
+    toggleMail.setAttribute('aria-expanded', String(!inbox.hidden));
+    toggleMail.textContent = inbox.hidden ? 'Inbox' : 'Close inbox';
+    messages.replaceChildren();
+    if (!inbox.hidden) {
+      $('#tl-mailbox').textContent = S.mail.provider + ' · ' + S.mail.address;
+      readMail();
+    }
+  };
   async function readMail(message) {
     const version = ++inboxVersion;
     refresh.disabled = true;
     messages.textContent = 'Loading…';
     try {
-      const result = await request('inbox', {message});
+      const result = await request(mode === 'code' ? 'inbox' : 'connectedInbox', {message});
       if (version !== inboxVersion || !result) return;
       messages.replaceChildren();
       if (message) {
@@ -136,6 +150,11 @@ function mountTouchloop() {
     }
     ++inboxVersion;
     messages.replaceChildren();
+    mode = next;
+    toggleMail.hidden = !S.mail || !['idle','recording','playing','manual'].includes(next);
+    toggleMail.setAttribute('aria-expanded','false');
+    toggleMail.textContent = 'Inbox';
+    $('#tl-reuse-label').hidden = next !== 'idle';
     inbox.hidden = next !== 'code' || !inboxAddress;
     if (!inbox.hidden) {
       $('#tl-mailbox').textContent = inboxAddress;
@@ -144,7 +163,6 @@ function mountTouchloop() {
     code.hidden = enter.hidden = next !== 'code';
     code.value = '';
     enter.disabled = false;
-    mode = next;
     manual.hidden = !['manual','recording'].includes(mode);
     manual.disabled = false;
     manual.textContent = mode === 'manual' ? 'Resume' : 'CAPTCHA';
@@ -233,7 +251,7 @@ function mountTouchloop() {
     }
   }
 
-  async function run(op, useMailbox = false) {
+  async function run(op, useMailbox = false, connectedOnly = false) {
     if (mode !== 'idle') return;
     events.length = 0;
     count = seen = 0;
@@ -245,7 +263,7 @@ function mountTouchloop() {
     const stream = {controller:new AbortController(), last:-Infinity};
     controls('loading', 'Opening…');
     try {
-      if (!await request(op, {useMailbox, url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
+      if (!await request(op, {useMailbox, connectedOnly, url:url.value, id:tapes.value, speed:Number(speed.value), guided:guided.checked})) return;
       start = performance.now();
       controls(op === 'record' ? 'recording' : 'playing', 'Connecting…');
       while (box.isConnected) {
@@ -345,7 +363,9 @@ function mountTouchloop() {
   };
   play.onclick = () => {
     const tape = saved.find(t => t.id === tapes.value);
-    const actions = tape?.fills || [];
+    const connectedOnly = !!S.mail?.address && reuse.checked;
+    const actions = (tape?.fills || []).map(k =>
+      connectedOnly && ['email','freshDuck'].includes(k) ? 'mail' : k);
     const useMailbox = !!S.mail?.address && tape?.legacyEmail && actions.includes('email');
     if (actions.includes('mail') && !S.mail?.address)
       return toast('Connect an inbox under Inboxes before replaying.');
@@ -357,7 +377,8 @@ function mountTouchloop() {
     if (tape && confirm('Repeat real actions on ' + tape.url + '?' + note)) {
       guided.checked = !!tape.guided;
       url.value = tape.url;
-      run('play', useMailbox);
+      reuse.checked = false;
+      run('play', useMailbox, connectedOnly);
     }
   };
   del.onclick = async () => {
