@@ -1226,3 +1226,49 @@ input[type=checkbox] {
 .livePreview { contain: inline-size; overflow: auto; max-height: 74vh }
 .livePreview .frame { max-width: 390px; touch-action: auto }
 .livePreview.magnified .frame { width: 200%; max-width: 780px }
+#touchloop {
+  max-width: 860px;
+  margin: auto;
+  display: grid;
+  grid-template-rows: auto auto minmax(0,1fr) auto auto;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+  padding: 16px;
+  height: max(460px, 100dvh - 136px);
+}
+#touchloop [hidden] { display: none }
+#touchloop h1 { font-size: 21px; margin: 0 }
+#touchloop form, .tl-tools { display: flex; gap: 7px }
+#touchloop input, #touchloop select { margin: 0; flex: 1; width: 0 }
+#touchloop #tl-speed { flex: 0 0 72px }
+#tl-stage {
+  display: grid;
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: radial-gradient(var(--line) 1px, transparent 1px) center / 16px 16px var(--soft);
+}
+#tl-stage canvas { touch-action: none; user-select: none; box-shadow: 0 0 24px #12173020 }
+#tl-empty { max-width: 310px; padding: 20px; color: var(--sub); text-align: center }
+#tl-empty svg { color: var(--brand); width: 40px; height: 40px }
+#tl-empty h3 { color: var(--ink); margin: 12px auto 6px }
+#tl-address { text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#tl-status { color: var(--sub); font-size: 13px }
+#touchloop[data-active] #tl-status { color: var(--red) }
+@media(max-width: 650px) {
+  #content:has(#touchloop) { padding: 8px }
+  #touchloop { padding: 9px; gap: 7px; height: max(410px, 100dvh - 85px) }
+  #touchloop button, #touchloop select { padding: 9px 7px }
+  #touchloop input { font-size: 16px }
+  #touchloop button svg { display:none }
+}
+
+.tl-mode, .tl-mode label { display: flex; align-items: center; gap: 6px }
+.tl-mode { justify-content: space-between; min-width: 0 }
+.tl-mode label { flex: none; cursor: pointer }
+#touchloop #tl-guided { flex: none; width: 17px; height: 17px; accent-color: var(--brand) }
+#touchloop #tl-choice select { width: 100%; margin: 6px 0 14px }
+#tl-choice { overflow-wrap: anywhere; max-width: 420px }
+#tl-warning, #tl-origin { color: var(--sub); font-size: 13px }

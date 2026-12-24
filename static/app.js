@@ -259,7 +259,7 @@ function siteLibrary() {
       esc(item.url) + ' · ' + item.count + ' steps</small><div class="row">' +
       btn('recReplay', 'Replay', 'play', 'soft', item.id) +
       btn('recDelete', 'Delete', 'x', 'small', item.id) + '</div></div>').join('') +
-      '</div><h2>Offline workflows</h2>'
+      '</div>'
 }
 
 function siteStudio(recording) {
@@ -439,6 +439,7 @@ async function recorderAction(a, id) {
 
 function studio() {
   if (S.recording) return siteStudio(S.recording);
+  if (!S.demo && !S.active) return touchStudio() + siteLibrary();
   const r = S.active;
   if (!r) return head('Live recorder', 'Select a test workflow and explore its browser controls.', btn('new', 'New workflow', 'plus', 'primary')) +
     '<div class="stack">' + siteLibrary() + (S.runs.length ? '<div class="card pad between"><div class="row wrap">' + stage(S.runs[0]) + '<b>' + esc(S.runs[0].flow.name) + '</b><span class="muted">' + esc(S.runs[0].message) + '</span></div>' + btn('detail', 'View results', 'arrow', 'link', S.runs[0].id) + '</div>' : '') + '<div class="note">Record captures actions in order. Use the menu on a workflow to map controls, browse freely or preview saved hitboxes.</div>' + cards(S.flows) + '</div>';
@@ -574,7 +575,8 @@ function render() {
     vault,
     settings
   })[page]();
-  if (page === 'studio') S.recording ? siteFrame() : refreshFrame()
+  if ($('#touchloop')) mountTouchloop();
+  else if (page === 'studio') S.recording ? siteFrame() : refreshFrame()
 }
 
 function alerts() {
@@ -984,7 +986,7 @@ async function init() {
   }
 }
 setInterval(async () => {
-  if (!S || S.locked || busy || modal.open || draft) return;
+  if (!S || S.locked || busy || modal.open || draft || $('#touchloop[data-active]')) return;
   const fast = ['running', 'starting', 'waiting'].includes(S.active?.state);
   if (!fast && Date.now() - (window.lastCheck || 0) < 5000) return;
   window.lastCheck = Date.now();

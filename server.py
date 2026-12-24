@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from touchloop import Touchloop
 from engine import MODES, Engine, check, get, step_of, validate
 from registration import dashboard_site
 from recorder import Recorder
@@ -40,7 +41,8 @@ def create_app(root, demo=False):
     db = Store(root)
     sites = {} if demo else load_sites(Path(root).parent / "sites.json")
     engine = Engine(db, demo=demo)
-    recorder = Recorder()
+    legacy = Recorder()
+    recorder = Touchloop()
     external = Providers(db)
     mutex = asyncio.Lock()
     sessions = {}
@@ -55,6 +57,7 @@ def create_app(root, demo=False):
             external.listen()
 
     async def lock():
+        await legacy.close()
         await recorder.close()
         await external.stop()
         await engine.shutdown()
@@ -65,6 +68,8 @@ def create_app(root, demo=False):
         while True:
             await asyncio.sleep(30)
             async with mutex:
+                if recorder.owner and time.monotonic() - recorder.last > 90:
+                    await recorder.close()
                 if (
                     not demo
                     and db.data
@@ -141,7 +146,7 @@ def create_app(root, demo=False):
             if github
             else None,
             latestSignup=data.get("latestSignup") if not demo else None,
-            recording=recorder.summary(),
+            recording=legacy.summary(),
             recordings=[dict(id=item["id"], name=item["name"], url=item["url"],
                              count=len(item["steps"])) for item in data.get("recordings", [])],
             signupSites=[name for name, site in sites.items() if "signup" in site],
@@ -150,16 +155,56 @@ def create_app(root, demo=False):
             alert=external.alert,
         )
 
+    async def touch(x, token):
+        check(not legacy.session, "Stop the site recorder first.")
+        check(not demo and not engine.active, "Use an idle private workspace.")
+        op = x["op"]
+        tapes = db.data.get("touchloop", {})
+        if op == "list":
+            return {"items": [dict(id=k, url=v["url"], created=v["created"],
+                                   guided=v.get("guided", False),
+                                   fills=sorted({e["action"] for e in v["events"]
+                                                 if e["type"] == "control" and
+                                                 e["action"] in ("email", "mail", "password")}))
+                              for k, v in reversed(tapes.items())]}
+        if op == "delete":
+            check(not recorder.owner and x["id"] in tapes)
+            del tapes[x["id"]]
+            db.save()
+            return {}
+        owner = (token, x["tab"])
+        check(isinstance(owner[1], str) and 0 < len(owner[1]) <= 64)
+        if op == "record":
+            check(len(tapes) < 40, "Delete a recording to make space.")
+            await recorder.start(owner, x["url"], guided=x.get("guided") is True, data=db.data)
+            return {}
+        if op == "play":
+            tape = tapes[x["id"]]
+            await recorder.start(owner, tape["url"], tape, x["speed"], data=db.data)
+            return {}
+        check(recorder.owner == owner, "Recorder session ended.")
+        if op == "tick":
+            return await recorder.tick(x["events"], x["seen"])
+        check(op in ("save", "stop"))
+        if op == "save":
+            await recorder.scroll_checkpoint()
+        key = recorder.save(db) if op == "save" else None
+        await recorder.close()
+        return {"id": key}
+
     async def dispatch(action, x):
+        if action in ("begin", "check", "quickSignup", "sitecheck", "register"):
+            check(not recorder.owner, "Stop Touchloop first.")
         d = db.data
         r = engine.active
-        if recorder.session:
+        if legacy.session:
             check(action not in ("begin", "check", "register", "sitecheck", "quickSignup"),
                   "Finish the site recording in Live recorder first.")
         if action == "recorder":
+            check(not recorder.owner, "Stop Touchloop first.")
             check(not demo and not engine.active, "Use an idle private workspace.")
             try:
-                frame = await recorder.command(x["op"], x, d.setdefault("recordings", []))
+                frame = await legacy.command(x["op"], x, d.setdefault("recordings", []))
             except BrowserError:
                 raise ValueError("Browser action failed. Check the URL or refresh the view.") from None
             if frame is not None:
@@ -382,6 +427,8 @@ def create_app(root, demo=False):
                     res = JSONResponse({"locked": True, "demo": demo})
                     res.delete_cookie("relay")
                     return res
+                if action == "touch":
+                    return await touch(x, token)
                 return await dispatch(action, x)
             except (KeyError, TypeError, AttributeError, IndexError, OverflowError):
                 return JSONResponse(
