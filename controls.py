@@ -171,7 +171,7 @@ class Controls:
                     if not await duckmail_permission(self.page.url):
                         raise InboxError(f"DNS opt-in missing or unavailable. Set TXT _relay-recorder.{urlsplit(event['url']).hostname} to relay-duckmail=allow.")
                     try:
-                        self.run_mail = await create_mailbox("DuckMail", secrets.token_urlsafe(24))
+                        self.run_mail = await create_mailbox("DuckMail", "Dm7" + secrets.token_urlsafe(24))
                     except ValueError as exc:
                         raise InboxError(str(exc)) from None
                 check(self.page.url == event["url"], "Page changed. Select again.")
