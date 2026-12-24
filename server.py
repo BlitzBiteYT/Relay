@@ -20,7 +20,7 @@ from registration import dashboard_site
 from recorder import Recorder
 from playwright.async_api import Error as BrowserError
 from reports import REPORT_FIELDS, configure, copied_result, deliver, valid_recipient
-from services import Providers, read_inbox
+from services import MAIL_APIS, Providers, read_inbox, availability
 from site_checks import check_site, load_sites
 from store import ACTIONS, READ, Store, template, uid
 
@@ -45,7 +45,7 @@ def replay_tape(tape, use_mailbox, mail):
             for e in tape["events"]
         ])
     if any(e["type"] == "control" and e["action"] == "mail" for e in tape["events"]):
-        check(mail and mail.get("address"), "Connect Mail.tm under Inboxes before replaying.")
+        check(mail and mail.get("address"), "Connect a mailbox under Inboxes before replaying.")
     return tape
 
 
@@ -152,7 +152,8 @@ def create_app(root, demo=False):
             ],
             active=engine.public(engine.active) if engine.active else None,
             runs=[engine.public(r) for r in data["runs"][:100]],
-            mail={k: mail[k] for k in ("status", "address", "paused")}
+            mailProviders=list(MAIL_APIS),
+            mail=dict(provider=mail.get("provider", "Mail.tm"), **{k: mail[k] for k in ("status", "address", "paused")})
             if mail
             else None,
             github={k: github[k] for k in ("login", "result", "checked")}
@@ -337,10 +338,14 @@ def create_app(root, demo=False):
                 not demo,
                 "Real services and private passwords are disabled in the demo.",
             )
+            if action == "mailAvailability":
+                return await availability()
+            if action in ("mail", "connectMail") or (action == "disconnect" and x.get("service") == "mail"):
+                check(not recorder.owner and not legacy.session, "Finish recording before switching inboxes.")
             if action == "mail":
-                await external.mailbox(x["password"])
+                await external.mailbox(x["password"], x.get("provider", "Mail.tm"))
             elif action == "connectMail":
-                await external.connect_mailbox(x["address"].strip(), x["password"])
+                await external.connect_mailbox(x["address"].strip(), x["password"], x.get("provider", "Mail.tm"))
             elif action == "listen":
                 check(d["mail"])
                 external.listen()

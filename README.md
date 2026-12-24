@@ -17,7 +17,7 @@ Unlock the private workspace and open **Live recorder** at `/#studio`. Finish an
 
 In Outline controls, tap a single text, telephone or number input and choose **Verification code · Ask me each run**. Paste a fresh code from your inbox and tap **Fill code**. Replay pauses for another code. Use 4–16 letters, digits or hyphens. The step stores the target field without the entered value. The destination site receives the code and may immediately submit it.
 
-When connected, Mail.tm lists recent messages in the recorder during the code pause. Tap a message, select and copy the code from its plain text, then paste it into **Verification code**. Use **Refresh** for delayed mail. Relay removes the panel on resume and never saves message bodies in recordings.
+When connected, your inbox lists recent messages in the recorder during the code pause. Tap a message, select and copy the code from its plain text, then paste it into **Verification code**. Use **Refresh** for delayed mail. Relay removes the panel on resume and never saves message bodies in recordings.
 
 ### Copy button reports
 
@@ -37,7 +37,7 @@ Detection uses visible controls and common widget identifiers. For a custom chal
 
 In **Live recorder**, check **Outline controls** before pressing **Record**. Green outlines mark fields and dropdowns. Purple outlines mark buttons, links and toggles. Tap an outline to choose an action. **Cancel** leaves the page untouched. Swipes scroll and taps outside the outlines do nothing.
 
-- **Email · Connected Mail.tm inbox** is the default for email inputs when an inbox is connected. Replay uses the currently connected address shown in the confirmation. If a recording requires Mail.tm and the inbox is disconnected, reconnect it under **Inboxes** first.
+- **Email · Connected inbox** is the default for email inputs when an inbox is connected. Replay uses the currently connected address shown in the confirmation. If a recording requires Mail.tm and the inbox is disconnected, reconnect it under **Inboxes** first.
 - **Test only · @relay.test** generates a fresh test address per run. It is the default without a connected inbox. New recordings keep this choice on replay. Older recordings cannot distinguish an explicit test choice from the previous default, so replay offers the connected address when available. Check the confirmation before continuing. Saved recordings are unchanged.
 - **Password** fills a password input with the test password you select from **Secure vault**. This sends the password to the displayed site. Use dedicated test credentials only. The recording references the vault entry and the recorder never uses the workspace unlock phrase.
 - **Focus only** focuses a field. For a dropdown, choose an option. For a button, classify the click as a normal click, Next, Submit or Toggle. Each performs one click.
@@ -240,7 +240,9 @@ Use a single server process per data directory. The default directory is `~/.loc
 
 External calls require private mode and explicit user action. The application never creates third-party website accounts or replays captured login credentials across websites.
 
-**Mail.tm** — In **Inboxes**, choose **Create Mail.tm inbox** for a permitted manual use. Supply a new dedicated password and keep a copy privately. Relay creates one external mailbox and shows the address in this authenticated view. Use **Open Mail.tm** to log in there yourself with that address and password. Handle verification on the real service yourself, then acknowledge it in Relay. The app checks mailbox storage metadata every 15 seconds while unlocked. An increase indicates possible incoming mail. It cannot tell which message arrived or whether it contains a code. The separate recorder inbox requests message headers during code pauses and retrieves plain text only when you open a message. Disconnection removes the local link only. Manage the external mailbox separately at [Mail.tm](https://mail.tm/). Check its [API terms](https://docs.mail.tm/) and the destination site's rules. Temporary addresses may be rejected and are unsuitable for important accounts or recovery.
+**Temporary inboxes** — In **Inboxes**, select **Check availability** to query public domains at [Mail.tm](https://mail.tm/), [DuckMail](https://www.duckmail.sbs/en) and [Mail.gw](https://mail.gw/). A listed domain does not guarantee account creation or delivery. Select **Create inbox** or **Connect existing** under your chosen provider. Use a different dedicated password for each provider. Relay stores the active mailbox login in the encrypted vault. Existing connections without a provider label continue to use Mail.tm.
+
+To switch, finish any recording, save your current login in a password manager, then disconnect and choose another provider. Disconnect removes the local link only. Relay never switches automatically. The recorder uses the connected address and shows recent messages during manual code entry. Background monitoring checks storage usage where available. Temporary mail can expire and is unsuitable for recovery or important accounts.
 
 **GitHub** — To monitor your own account, enable device flow for your GitHub OAuth app. Choose **Accounts → Connect GitHub**, enter its client ID and authorize at the official GitHub device page. The short-lived device code is shown only during authorization. Relay requests `read:user`, then reads the authenticated profile on demand, including plan when available. Notifications are unavailable with this grant. Disconnecting removes the local link. Revoke the grant on GitHub as well if needed. There is no repository access or email-list import.
 

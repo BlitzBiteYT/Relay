@@ -528,10 +528,27 @@ function privateNote() {
   return '<div class="note">The demo uses synthetic data. Start private mode on your VM to enable real services and private passwords.</div>'
 }
 
+const mailSites = {'Mail.tm':'https://mail.tm/en/', DuckMail:'https://www.duckmail.sbs/en', 'Mail.gw':'https://mail.gw/'};
+let mailStatus = {};
 function inbox() {
   const m = S.mail;
-  return head('Inboxes', 'Synthetic mail stays on this VM. Real email verification is manual.') +
-    '<div class="stack">' + (S.demo ? privateNote() : m ? '<div class="card pad stack"><h3>Mail.tm · ' + esc(m.address) + '</h3><p>' + esc(m.status) + '</p><div class="actions"><a class="btn" href="https://mail.tm/en/" rel="noopener" target="_blank">Open Mail.tm</a>' + btn('listen', 'Reconnect') + (m.paused ? btn('ack', 'I completed verification', 'check', 'primary') : '') + btn('disconnect', 'Disconnect', '', 'danger', 'mail') + '</div></div>' : '<div class="card pad stack"><h3>Temporary inbox</h3><p>Connect one private mailbox for a manual check. Only storage changes are monitored. <a href="https://mail.tm/" target="_blank" rel="noopener">Mail.tm</a> hosts the mailbox.</p><div>' + btn('newmail', 'Create Mail.tm inbox', 'plus', 'primary') + btn('existingMail', 'Connect existing Mail.tm inbox', 'mail', 'soft') + '</div></div>') +
+  const providers = (S.mailProviders || ['Mail.tm']).map(p =>
+    '<div class="card pad stack"><div class="between"><h3>' + esc(p) + '</h3><small>' +
+    esc(mailStatus[p] || 'Unchecked') + '</small></div><div class="actions">' +
+    btn('newmail', 'Create inbox', 'plus', 'primary', p, 'Create ' + p + ' inbox') +
+    btn('existingMail', 'Connect existing', 'mail', 'soft', p, 'Connect existing ' + p + ' inbox') +
+    '</div></div>').join('');
+  const current = m && '<div class="card pad stack"><h3>' + esc(m.provider) + ' · ' + esc(m.address) +
+    '</h3><p>' + esc(m.status) + '</p><div class="actions"><a class="btn" href="' +
+    mailSites[m.provider] + '" rel="noopener" target="_blank">Open ' + esc(m.provider) + '</a>' +
+    btn('listen','Reconnect') + (m.paused ? btn('ack','I completed verification','check','primary') : '') +
+    btn('disconnect','Disconnect','','danger','mail') + '</div><small>Save your login before disconnecting to choose another provider. Disconnecting removes the local link only.</small></div>';
+  return head('Inboxes', 'One connected inbox at a time. Verification stays manual.') +
+    '<div class="stack">' + (S.demo ? privateNote() : (current || '') +
+      '<div class="card pad stack"><h3>Temporary inboxes</h3><p>Check public domains without sharing credentials. Availability does not guarantee delivery.</p>' +
+      btn('mailAvailability','Check availability','refresh','soft') +
+      (m ? S.mailProviders.map(p => '<small>' + esc(p) + ' · ' + esc(mailStatus[p] || 'Unchecked') + '</small>').join('') : '') +
+      '</div>' + (m ? '' : providers)) +
     '<div class="card pad"><h3>Test inboxes</h3>' + S.runs.filter(r => r.mode !== 'check').map(r => '<div class="detail between"><div class="row">' + icon('mail') + esc(r.address) + '</div><small>' + (r.events.some(e => e[1] === 'code') ? 'Test delivery received' : r.state === 'waiting' ? 'Waiting for test delivery' : 'No delivery recorded') + '</small></div>').join('') + '</div></div>'
 }
 
@@ -872,26 +889,41 @@ async function action(a, id) {
     id: r.id,
     op: 'submit'
   });
-  if (a === 'existingMail') {
-    popup('Connect existing Mail.tm inbox', '<p>Use only your Mail.tm credentials. Relay verifies the mailbox and saves the login in your encrypted vault.</p>' +
-      '<label>Mail.tm address<input id="mailAddress" type="email" autocomplete="username" required></label>' +
-      '<label>Mail.tm password<input id="secret" type="password" autocomplete="current-password" required></label>' +
-      btn('connectMail', 'Connect inbox', 'mail', 'primary'));
+  if (a === 'mailAvailability') {
+    const button = $('[data-a="mailAvailability"]');
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      const result = await api('mailAvailability', {});
+      if (result) { mailStatus = result; render(); }
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Check availability';
+    }
     return
   }
-  if (a === 'connectMail') {
-    if (!$('#mailAddress').reportValidity() || !$('#secret').reportValidity()) return;
-    return send(a, {address:$('#mailAddress').value.trim(), password:$('#secret').value})
-  }
-  if (a === 'newpass' || a === 'newmail') {
-    const mail = a === 'newmail';
-    popup(mail ? 'Create a Mail.tm inbox' : 'Add a test password', (mail ? '<p>Creates one external mailbox. Keep a copy of this unique password in your password manager for manual login at Mail.tm.</p>' : '<label>Reference name<input id="name" maxlength="35"></label>') + '<label>Dedicated password · ' + (mail ? 16 : 12) + '+ characters<input type="password" id="secret" autocomplete="new-password"></label>' + btn(mail ? 'mail' : 'vault', mail ? 'Create inbox' : 'Save password', 'vault', 'primary'));
+  if (a === 'existingMail' || a === 'newmail') {
+    const existing = a === 'existingMail';
+    popup((existing ? 'Connect existing ' : 'Create ') + id + ' inbox',
+      '<p>Use a dedicated password for ' + esc(id) + '. Keep your own copy. Relay saves the login in your encrypted vault.</p>' +
+      (existing ? '<label>Email address<input id="mailAddress" type="email" autocomplete="off" required></label>' : '') +
+      '<label>' + (existing ? 'Password' : 'Dedicated password · 16+ characters') +
+      '<input type="password" id="secret" autocomplete="off" required></label>' +
+      btn(existing ? 'connectMail' : 'mail', existing ? 'Connect inbox' : 'Create inbox', 'mail', 'primary', id));
     return
   }
-  if (a === 'mail' || a === 'vault') return send(a, {
-    name: $('#name')?.value,
-    password: $('#secret').value
-  });
+  if (a === 'connectMail' || a === 'mail') {
+    const address = $('#mailAddress');
+    if ((address && !address.reportValidity()) || !$('#secret').reportValidity()) return;
+    return send(a, {provider:id, address:address?.value.trim(), password:$('#secret').value})
+  }
+  if (a === 'newpass') {
+    popup('Add a test password', '<label>Reference name<input id="name" maxlength="35"></label>' +
+      '<label>Dedicated password · 12+ characters<input type="password" id="secret" autocomplete="new-password"></label>' +
+      btn('vault','Save password','vault','primary'));
+    return
+  }
+  if (a === 'vault') return send(a, {name:$('#name').value, password:$('#secret').value});
   if (a === 'openSignup') {
     popup('New signup test', '<label>Signup URL<input type="url" id="signupUrl" placeholder="https://staging.example.com/signup" required></label>' +
       '<label>Report email<input type="email" id="signupRecipient" placeholder="you@example.com" required></label>' +

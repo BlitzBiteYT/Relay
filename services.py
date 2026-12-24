@@ -9,7 +9,49 @@ import httpx
 
 from engine import check
 
-MAIL = "https://api.mail.tm"
+MAIL_APIS = {
+    "Mail.tm": "https://api.mail.tm",
+    "DuckMail": "https://api.duckmail.sbs",
+    "Mail.gw": "https://api.mail.gw",
+}
+
+
+def mail_api(provider):
+    check(isinstance(provider, str) and provider in MAIL_APIS, "Unknown inbox provider.")
+    return MAIL_APIS[provider]
+
+
+def collection(payload):
+    rows = payload.get("hydra:member", payload.get("member")) if isinstance(payload, dict) else payload
+    check(isinstance(rows, list), "Unexpected provider response.")
+    return rows
+
+
+async def public_domains(client, provider):
+    url = mail_api(provider)
+    try:
+        reply = await client.get(url + "/domains")
+        reply.raise_for_status()
+        rows = collection(reply.json())
+    except (httpx.HTTPError, ValueError):
+        raise ValueError(f"Cannot load {provider} domains. Choose another provider or retry later.") from None
+    return [d["domain"] for d in rows if isinstance(d, dict)
+            and d.get("isActive", provider == "DuckMail" and d.get("isVerified") is True) is True
+            and not d.get("isPrivate") and isinstance(d.get("domain"), str)
+            and re.fullmatch(r"[a-zA-Z0-9.-]+", d["domain"])]
+
+
+async def availability():
+    async def probe(provider):
+        try:
+            # Separate clients prevent sharing provider cookies or credentials.
+            async with httpx.AsyncClient(timeout=4) as client:
+                return "Domains available" if await public_domains(client, provider) else "No public domains"
+        except ValueError:
+            return "Unavailable"
+    return dict(zip(MAIL_APIS, await asyncio.gather(*(probe(p) for p in MAIL_APIS))))
+
+
 GH = "https://api.github.com"
 OAUTH = "https://github.com/login/"
 HEAD = {"Accept": "application/json"}
@@ -33,62 +75,59 @@ class Providers:
         self.device = None
         self.alert = ""
 
-    async def connect_mailbox(self, address, password):
+    async def connect_mailbox(self, address, password, provider="Mail.tm"):
+        api = mail_api(provider)
         check(not self.store.data["mail"], "One mailbox is already connected.")
         check(isinstance(address, str) and len(address) <= 254 and
               re.fullmatch(r"[^@\s]+@[^@\s]+", address) and
               isinstance(password, str) and 0 < len(password) <= 256,
-              "Enter your Mail.tm address and password.")
+              f"Enter your {provider} address and password.")
         credentials = dict(address=address, password=password)
         try:
             async with httpx.AsyncClient(timeout=12) as client:
-                auth = await client.post(MAIL + "/token", json=credentials)
+                auth = await client.post(api + "/token", json=credentials)
                 auth.raise_for_status()
-                profile = await client.get(MAIL + "/me", headers={
+                profile = await client.get(api + "/me", headers={
                     "Authorization": "Bearer " + auth.json()["token"]})
                 profile.raise_for_status()
                 account = profile.json()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in (400, 401, 422):
-                raise ValueError("Check the Mail.tm address and password.") from None
-            raise ValueError("Mail.tm is unavailable. Try again later.") from None
+                raise ValueError(f"Check the {provider} address and password.") from None
+            raise ValueError(f"{provider} is unavailable. Try again later.") from None
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
-            raise ValueError("Cannot verify this mailbox with Mail.tm. Try again later.") from None
+            raise ValueError(f"Cannot verify this mailbox with {provider}. Try again later.") from None
         check(isinstance(account, dict) and str(account.get("address")).casefold() == address.casefold()
               and not account.get("isDisabled") and not account.get("isDeleted"),
-              "Mail.tm did not confirm an active mailbox for this address.")
-        self.store.data["mail"] = dict(**credentials, status="Connected", used=account.get("used", 0), paused=True)
+              f"{provider} did not confirm an active mailbox for this address.")
+        self.store.data["mail"] = dict(**credentials, provider=provider, status="Connected", used=account.get("used", 0), paused=True)
         self.store.save()
         self.listen()
 
-    async def mailbox(self, password):
+    async def mailbox(self, password, provider="Mail.tm"):
+        api = mail_api(provider)
         check(not self.store.data["mail"], "One mailbox is already connected.")
         check(
             isinstance(password, str) and 16 <= len(password) <= 128,
             "Choose a separate inbox password of 16+ characters.",
         )
         async with httpx.AsyncClient(timeout=12) as client:
-            try:
-                reply = await client.get(MAIL + "/domains")
-                reply.raise_for_status()
-                payload = reply.json()
-            except (httpx.HTTPError, ValueError):
-                raise ValueError("Cannot load Mail.tm domains. Try again later.") from None
-            domains = payload.get("hydra:member", payload.get("member")) if isinstance(payload, dict) else payload
-            check(isinstance(domains, list), "Mail.tm returned an unexpected domain list.")
-            domain = next((d["domain"] for d in domains if isinstance(d, dict)
-                           and d.get("isActive") is True and not d.get("isPrivate")
-                           and isinstance(d.get("domain"), str)
-                           and re.fullmatch(r"[a-zA-Z0-9.-]+", d["domain"])), None)
-            check(domain, "Mail.tm has no public domains available. No inbox was created. Retry later or connect an existing Mail.tm inbox.")
+            domains = await public_domains(client, provider)
+            check(domains, f"{provider} has no public domains available. Choose another provider or connect an existing inbox.")
+            domain = domains[0]
             credentials = {
                 "address": secrets.token_hex(10) + "@" + domain,
                 "password": password,
             }
-            response = await client.post(MAIL + "/accounts", json=credentials)
-            response.raise_for_status()
+            try:
+                response = await client.post(api + "/accounts", json=credentials)
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise ValueError(f"{provider} returned HTTP {exc.response.status_code}. Check availability or select another provider.") from None
+            except httpx.HTTPError:
+                raise ValueError(f"{provider} did not confirm creation. Check the provider before retrying.") from None
             self.store.data["mail"] = dict(
-                **credentials, status="Waiting for mail", used=0, paused=True
+                **credentials, provider=provider, status="Waiting for mail", used=0, paused=True
             )
             self.store.save()
         self.listen()
@@ -99,16 +138,18 @@ class Providers:
 
     async def poll(self):
         m = self.store.data["mail"]
+        provider = m.get("provider", "Mail.tm")
+        api = mail_api(provider)
         try:
             async with httpx.AsyncClient(timeout=12) as client:
                 resp = await client.post(
-                    MAIL + "/token", json={k: m[k] for k in ("address", "password")}
+                    api + "/token", json={k: m[k] for k in ("address", "password")}
                 )
                 resp.raise_for_status()
                 token = resp.json()["token"]
                 while True:
                     resp = await client.get(
-                        MAIL + "/me", headers={"Authorization": "Bearer " + token}
+                        api + "/me", headers={"Authorization": "Bearer " + token}
                     )
                     if resp.status_code == 429:
                         await asyncio.sleep(
@@ -116,11 +157,11 @@ class Providers:
                         )
                         continue
                     resp.raise_for_status()
-                    used = resp.json()["used"]
+                    used = resp.json().get("used", m["used"])
                     if used != m["used"]:
                         if used > m["used"]:
                             m.update(
-                                status="New inbox activity · check Mail.tm", paused=True
+                                status=f"New inbox activity · check {provider}", paused=True
                             )
                         m["used"] = used
                         self.store.save()
@@ -214,16 +255,18 @@ class Providers:
 
 async def read_inbox(mail, message_id=None):
     """Return only display text. Never save messages or render remote markup."""
-    check(mail, "Connect Mail.tm under Inboxes first.")
+    check(mail, "Connect a mailbox under Inboxes first.")
+    provider = mail.get("provider", "Mail.tm")
+    api = mail_api(provider)
     if message_id is not None:
         check(isinstance(message_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", message_id))
     try:
         async with httpx.AsyncClient(timeout=5) as client:
-            auth = await client.post(MAIL + "/token", json={k: mail[k] for k in ("address", "password")})
+            auth = await client.post(api + "/token", json={k: mail[k] for k in ("address", "password")})
             auth.raise_for_status()
             headers = {"Authorization": "Bearer " + auth.json()["token"]}
             path = "/messages/" + message_id if message_id else "/messages"
-            response = await client.get(MAIL + path, headers=headers)
+            response = await client.get(api + path, headers=headers)
             response.raise_for_status()
             data = response.json()
             if message_id:
@@ -231,6 +274,6 @@ async def read_inbox(mail, message_id=None):
             return {"messages": [dict(id=m["id"], sender=m["from"]["address"][:254],
                                       subject=(m.get("subject") or "(No subject)")[:200],
                                       date=m.get("createdAt", "")[:19])
-                                 for m in data["hydra:member"][:15]]}
+                                 for m in collection(data)[:15]]}
     except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError):
-        raise ValueError("Mail.tm unavailable. Refresh the inbox to retry.") from None
+        raise ValueError(f"{provider} unavailable. Refresh the inbox to retry.") from None

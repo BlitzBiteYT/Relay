@@ -15,6 +15,7 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
         self.paths = []
 
         def respond(req):
+            self.assertEqual(str(req.url.copy_with(path="/")), getattr(self, "expected", "https://api.mail.tm") + "/")
             self.paths.append(req.url.path)
             status, data = self.responses[req.url.path]
             return httpx.Response(status, json=data)
@@ -45,3 +46,32 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
             await self.provider.connect_mailbox("fixture@example.test", "fixture")
         self.assertIsNone(self.store.data["mail"])
         self.store.save.assert_not_called()
+
+    async def test_provider_routing(self):
+        from services import MAIL_APIS, read_inbox
+        for provider in ("DuckMail", "Mail.gw"):
+            self.store.data["mail"] = None
+            self.paths.clear()
+            domain = {"domain": "mail.example.test"}
+            domain["isVerified" if provider == "DuckMail" else "isActive"] = True
+            self.responses = {
+                "/domains": (200, {"hydra:member": [dict(domain, isPrivate=True, domain="private.test"), domain]}),
+                "/accounts": (201, {}),
+                "/token": (200, {"token":"test"}),
+                "/me": (200, {"address":"hello@mail.example.test"}),
+                "/messages": (200, {"hydra:member":[]}),
+            }
+            self.expected = MAIL_APIS[provider]
+            await self.provider.mailbox("fixture-only-password", provider)
+            mail = self.store.data["mail"]
+            self.assertEqual(mail["provider"], provider)
+            self.assertTrue(mail["address"].endswith("@mail.example.test"))
+            self.assertEqual(await read_inbox(mail), {"messages":[]})
+            self.store.data["mail"] = None
+            await self.provider.connect_mailbox("hello@mail.example.test", "fixture", provider)
+            self.assertEqual(self.paths, ["/domains","/accounts","/token","/messages","/token","/me"])
+
+    async def test_unknown_provider(self):
+        with self.assertRaisesRegex(ValueError, "Unknown inbox provider"):
+            await self.provider.mailbox("fixture-only-password", "https://example.test")
+        self.assertEqual(self.paths, [])

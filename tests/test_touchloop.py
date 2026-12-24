@@ -176,6 +176,20 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                     await page.fill("input[name=password]", PHRASE)
                     await page.click("#login button")
                     await page.wait_for_selector("#touchloop")
+                    if not guided:
+                        await page.evaluate("location.hash='inbox'")
+                        with patch("server.availability", return_value={"DuckMail":"Domains available"}):
+                            await page.click('[data-a="mailAvailability"]')
+                            await page.get_by_text("Domains available", exact=True).wait_for()
+                        await page.click('[data-a="newmail"][data-id="DuckMail"]')
+                        await page.get_by_text("Create DuckMail inbox", exact=True).wait_for()
+                        await page.fill("#secret", "fixture-only-password")
+                        with patch("server.Providers.mailbox") as create:
+                            await page.click('[data-a="mail"]')
+                            await page.wait_for_selector("#modal", state="hidden")
+                            create.assert_awaited_once_with("fixture-only-password", "DuckMail")
+                        await page.evaluate("location.hash='studio'")
+                        await page.wait_for_selector("#touchloop")
                     for width in (360, 390, 768, 1440, 390):
                         await page.set_viewport_size(dict(width=width, height=844))
                         self.assertEqual(await page.evaluate("document.documentElement.scrollWidth"), width)

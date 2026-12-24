@@ -348,9 +348,9 @@ function mountTouchloop() {
     const actions = tape?.fills || [];
     const useMailbox = !!S.mail?.address && tape?.legacyEmail && actions.includes('email');
     if (actions.includes('mail') && !S.mail?.address)
-      return toast('Connect Mail.tm under Inboxes before replaying.');
+      return toast('Connect an inbox under Inboxes before replaying.');
     const fills = [...new Set(actions.map(k => useMailbox && k === 'email' ? 'mail' : k))].map(k => ({
-      email:'generated test email', mail:'connected Mail.tm address (' + S.mail?.address + ')', password:'saved vault password'
+      email:'generated test email', mail:'connected inbox address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
     let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
     if (tape?.reports?.length) note += '\nEach Copy report pauses for your review before sending.';
@@ -403,7 +403,7 @@ function mountTouchloop() {
       }
     } else {
       if (b.email) {
-        if (S.mail?.address) option('mail','Email · Connected Mail.tm inbox');
+        if (S.mail?.address) option('mail','Email · Connected ' + S.mail.provider + ' inbox');
         option('email','Test only · @relay.test');
       }
       if (['text','number','tel'].includes(b.type)) option('promptCode','Verification code · Ask me each run');
@@ -424,7 +424,7 @@ function mountTouchloop() {
       copyReport:'Click this button and open a draft. Sending requires confirmation every time.',
       click:target.copy ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : '',
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
-      email:'This address has no public inbox. ' + (S.mail ? 'Choose Connected Mail.tm inbox to receive mail.' : 'Connect Mail.tm under Inboxes to receive mail.'),
+      email:'This address has no public inbox. ' + (S.mail ? 'Choose the connected inbox to receive mail.' : 'Connect an inbox under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
       manual:'Pauses for manual verification. Relay will not record your verification taps.',
       promptCode:'Paste a fresh code from your inbox each time. Relay saves only this step.',
