@@ -36,7 +36,8 @@ async def public_domains(client, provider):
     except (httpx.HTTPError, ValueError):
         raise ValueError(f"Cannot load {provider} domains. Choose another provider or retry later.") from None
     return [d["domain"] for d in rows if isinstance(d, dict)
-            and d.get("isActive", provider == "DuckMail" and d.get("isVerified") is True) is True
+            and d.get("isActive", provider == "DuckMail") is True
+            and (provider != "DuckMail" or d.get("isVerified", True) is True)
             and not d.get("isPrivate") and isinstance(d.get("domain"), str)
             and re.fullmatch(r"[a-zA-Z0-9.-]+", d["domain"])]
 
@@ -62,7 +63,7 @@ async def create_mailbox(provider, password):
     async with httpx.AsyncClient(timeout=12) as client:
         domains = await public_domains(client, provider)
         check(domains, f"{provider} has no public domains available. Choose another provider or connect an existing inbox.")
-        domain = domains[0]
+        domain = secrets.choice(domains) if provider == "DuckMail" else domains[0]
         credentials = {
             "address": secrets.token_hex(10) + "@" + domain,
             "password": password,
@@ -71,9 +72,18 @@ async def create_mailbox(provider, password):
             response = await client.post(api + "/accounts", json=credentials)
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            if provider == "DuckMail" and exc.response.status_code == 429:
+                raise ValueError("DuckMail rate limit reached. Try again later.") from None
             raise ValueError(f"{provider} returned HTTP {exc.response.status_code}. Check availability or select another provider.") from None
         except httpx.HTTPError:
             raise ValueError(f"{provider} did not confirm creation. Check the provider before retrying.") from None
+        if provider == "DuckMail":
+            try:
+                account = response.json()
+            except ValueError:
+                account = None
+            check(isinstance(account, dict) and account.get("address") == credentials["address"],
+                  "DuckMail did not confirm the requested address.")
     return dict(**credentials, provider=provider, status="Waiting for mail", used=0, paused=True)
 
 

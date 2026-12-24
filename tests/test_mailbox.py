@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,8 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dict(req.url.params), {"name":"_relay-recorder.stage.example", "type":"TXT"})
             self.paths.append(req.url.path)
             status, data = self.responses[req.url.path]
+            if callable(data):
+                data = data(json.loads(req.content))
             return httpx.Response(status, json=data)
 
         client = httpx.AsyncClient
@@ -58,7 +61,7 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
             domain["isVerified" if provider == "DuckMail" else "isActive"] = True
             self.responses = {
                 "/domains": (200, {"hydra:member": [dict(domain, isPrivate=True, domain="private.test"), domain]}),
-                "/accounts": (201, {}),
+                "/accounts": (201, lambda body: {"address": body["address"]}),
                 "/token": (200, {"token":"test"}),
                 "/me": (200, {"address":"hello@mail.example.test"}),
                 "/messages": (200, {"hydra:member":[]}),
@@ -72,6 +75,53 @@ class MailboxTests(unittest.IsolatedAsyncioTestCase):
             self.store.data["mail"] = None
             await self.provider.connect_mailbox("hello@mail.example.test", "fixture", provider)
             self.assertEqual(self.paths, ["/domains","/accounts","/token","/messages","/token","/me"])
+
+    async def test_duckmail_per_run(self):
+        from unittest.mock import AsyncMock
+        from controls import Controls
+
+        self.expected = "https://api.duckmail.sbs"
+        self.responses = {
+            "/domains": (200, {"hydra:member": [
+                {"domain": "inactive.test", "isActive": False},
+                {"domain": "unverified.test", "isActive": True, "isVerified": False},
+                {"domain": "private.test", "isPrivate": True},
+                {"domain": "first.test"}, {"domain": "second.test", "isVerified": True},
+            ]}),
+            "/accounts": (201, lambda body: {"address": body["address"]}),
+        }
+        page = Mock(url="https://fixture.example/signup")
+        handle = Mock(dispose=AsyncMock())
+        fill = handle.as_element.return_value.fill = AsyncMock()
+        page.evaluate_handle = AsyncMock(return_value=handle)
+        runs = []
+        with patch("controls.duckmail_permission", return_value=True), \
+                patch("services.secrets.choice", side_effect=lambda domains: domains[-1]) as choose:
+            for _ in range(2):
+                controls = Controls(page, {})
+                controls.scan = AsyncMock(return_value={key: (key, {"email": True}) for key in ("a", "b")})
+                for key in ("a", "b"):
+                    await controls.apply(dict(id=key, action="freshDuck", url=page.url))
+                choose.assert_called_with(["first.test", "second.test"])
+                runs.append(controls.run_mail)
+                address = controls.run_mail["address"]
+                self.assertTrue(address.endswith("@second.test"))
+                self.assertEqual([c.args[0] for c in fill.await_args_list], [address, address])
+                fill.reset_mock()
+        self.assertEqual(self.paths, ["/domains", "/accounts"] * 2)
+        self.assertNotEqual(runs[0]["address"], runs[1]["address"])
+        self.assertNotEqual(runs[0]["password"], runs[1]["password"])
+
+    async def test_duckmail_rejects_unconfirmed_accounts(self):
+        self.expected = "https://api.duckmail.sbs"
+        self.responses["/domains"] = 200, [{"domain": "mail.test"}]
+        for status, body, message in [(201, {}, "confirm"), (201, {"address": "other@mail.test"}, "confirm"),
+                                      (429, {}, "rate limit")]:
+            self.responses["/accounts"] = status, body
+            with self.assertRaisesRegex(ValueError, message):
+                await self.provider.mailbox("fixture-only-password", "DuckMail")
+            self.assertIsNone(self.store.data["mail"])
+        self.store.save.assert_not_called()
 
     async def test_unknown_provider(self):
         with self.assertRaisesRegex(ValueError, "Unknown inbox provider"):
