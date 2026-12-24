@@ -24,10 +24,18 @@ function touchStudio() {
       <h3 id="tl-target"></h3><p id="tl-origin"></p>
       <label>Control type<select id="tl-action"></select></label>
       <label id="tl-password-label">Vault password<select id="tl-password"></select></label>
-      <label id="tl-send" hidden>Report recipient<input type="email" id="tl-recipient" placeholder="you@example.com"></label>
       <p id="tl-warning"></p>
       <div class="row actions"><button id="tl-cancel">Cancel</button>
         <button class="primary" id="tl-apply">Apply</button></div>
+    </dialog>
+    <dialog id="tl-review" aria-labelledby="tl-review-title">
+      <h3 id="tl-review-title">Review &amp; Email</h3>
+      <p id="tl-source"></p>
+      <label>Report recipient<input type="email" id="tl-recipient" required placeholder="you@example.com"></label>
+      <label>relay-result.txt<textarea id="tl-draft" required maxlength="4096" rows="6" spellcheck="false"></textarea></label>
+      <p id="tl-review-note" role="status"></p>
+      <div class="row actions"><button id="tl-skip">Skip</button>
+        <button class="primary" id="tl-confirm">Send .txt</button></div>
     </dialog>
     <div class="tl-tools">
       <select id="tl-tapes" aria-label="Saved recordings"></select>
@@ -75,7 +83,19 @@ function mountTouchloop() {
     enter.disabled = true;
   };
   const inbox = $('#tl-inbox'), messages = $('#tl-messages'), refresh = $('#tl-refresh');
-  const recipient = $('#tl-recipient');
+  const recipient = $('#tl-recipient'), review = $('#tl-review'), draftText = $('#tl-draft');
+  const confirmSend = $('#tl-confirm'), skip = $('#tl-skip');
+  function respond(send) {
+    if (!review.open || confirmSend.disabled) return;
+    if (send && (!recipient.reportValidity() || !draftText.reportValidity())) return;
+    const reply = {type:'review', id:review.dataset.id, send};
+    if (send) Object.assign(reply, {recipient:recipient.value.trim(), text:draftText.value});
+    events.push(reply);
+    confirmSend.disabled = skip.disabled = true;
+  }
+  skip.onclick = () => respond(false);
+  confirmSend.onclick = () => respond(true);
+  review.oncancel = e => { e.preventDefault(); respond(false); };
   let inboxVersion = 0;
   async function readMail(message) {
     const version = ++inboxVersion;
@@ -110,6 +130,10 @@ function mountTouchloop() {
   }
   refresh.onclick = () => readMail();
   function controls(next, message) {
+    if (next !== 'review' && review.open) {
+      review.close();
+      draftText.value = '';
+    }
     ++inboxVersion;
     messages.replaceChildren();
     inbox.hidden = next !== 'code' || !S.mail;
@@ -236,6 +260,29 @@ function mountTouchloop() {
           // Ordinary ticks also carry images if streaming is blocked or stalls.
           streamFrames(stream).catch(() => { stream.last = -Infinity; });
         }
+        if (data.mode === 'review') {
+          if (mode !== 'review') {
+            pausedAt = performance.now();
+            pointer = pending = down = finish = null;
+            events.length = 0;
+            choice.close();
+            controls('review', 'Review before sending');
+            review.dataset.id = data.review.id;
+            recipient.value = data.review.recipient || recipient.value || S.reportRecipient || '';
+            draftText.value = data.review.text;
+            $('#tl-source').textContent = data.review.text ? 'Check the text supplied by the Copy button.' :
+              'No supported text available. Paste non-sensitive text or skip.';
+            $('#tl-review-note').textContent = 'Remove passwords, keys and verification codes before sending.';
+            confirmSend.disabled = skip.disabled = false;
+            review.showModal();
+          }
+          if (data.notice) {
+            $('#tl-review-note').textContent = data.notice;
+            confirmSend.disabled = skip.disabled = false;
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+          continue;
+        }
         if (data.mode === 'code' && mode !== 'code') {
           pausedAt = performance.now();
           pointer = pending = down = finish = null;
@@ -248,7 +295,7 @@ function mountTouchloop() {
           events.length = 0;
           choice.close();
           controls('manual', 'CAPTCHA · Paused');
-        } else if (['manual','code'].includes(mode) && data.mode !== mode) {
+        } else if (['manual','code','review'].includes(mode) && data.mode !== mode) {
           start += performance.now() - pausedAt;
           controls(data.mode, 'Continuing…');
         }
@@ -306,7 +353,7 @@ function mountTouchloop() {
       email:'generated test email', mail:'connected Mail.tm address (' + S.mail?.address + ')', password:'saved vault password'
     })[k]);
     let note = fills.length ? '\nThis will fill your ' + fills.join(', ') + '.' : '';
-    if (tape?.reports?.length) note += '\nEmail via SMTP: ' + tape.reports.join(', ');
+    if (tape?.reports?.length) note += '\nEach Copy report pauses for your review before sending.';
     if (tape && confirm('Repeat real actions on ' + tape.url + '?' + note)) {
       guided.checked = !!tape.guided;
       url.value = tape.url;
@@ -343,7 +390,7 @@ function mountTouchloop() {
     const option = (key, label) => action.add(new Option(label, key));
     if (b.kind === 'button') {
       option('click',b.copy ? 'Copy · Click only' : 'Button · Click');
-      if (b.result && S.emailReady) option('copyReport','Copy · Email result (.txt)');
+      if (b.copy && S.emailReady) option('copyReport','Copy · Review & Email');
       option('next','Continue / Next');
       option('submit','Submit form');
       option('toggle','Toggle / Checkbox');
@@ -365,17 +412,17 @@ function mountTouchloop() {
       if (!b.password && b.type !== 'email') action.value = 'focus';
     }
     password.replaceChildren(...Object.entries(S.vault).map(([id,name]) => new Option(name,id)));
-    if (b.result && S.emailReady) action.value = 'copyReport';
+    if (b.copy && S.emailReady) action.value = 'copyReport';
     action.onchange();
     choice.showModal();
   }
   action.onchange = () => {
     const key = action.value;
-    $('#tl-send').hidden = key !== 'copyReport';
+
     $('#tl-password-label').hidden = key !== 'password';
     $('#tl-warning').textContent = ({
-      copyReport:'Email ' + target.result + ' via SMTP after this click and each confirmed replay. Device clipboard is not read.',
-      click:target.copy ? (target.result ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : 'No supported report value. Click only.') : '',
+      copyReport:'Click this button and open a draft. Sending requires confirmation every time.',
+      click:target.copy ? (S.emailReady ? 'Click without emailing.' : 'Configure SMTP to email reports.') : '',
       password:'This site will receive the selected test password. Your vault unlock phrase stays private.',
       email:'This address has no public inbox. ' + (S.mail ? 'Choose Connected Mail.tm inbox to receive mail.' : 'Connect Mail.tm under Inboxes to receive mail.'),
       mail:'This site will receive ' + (S.mail?.address || '') + '.',
@@ -394,15 +441,6 @@ function mountTouchloop() {
     }
     const item = {type:'control', id:target.id, action:action.value,
       ms:Math.round(performance.now()-start)};
-    if (item.action === 'copyReport') {
-      if (!recipient.value.trim() || !recipient.checkValidity()) {
-        recipient.required = true;
-        recipient.reportValidity();
-        return;
-      }
-      item.recipient = recipient.value.trim();
-      item.result = target.result;
-    }
     if (item.action === 'password') item.vault = password.value;
     if (item.action.startsWith('option-')) {
       item.index = Number(item.action.slice(7));

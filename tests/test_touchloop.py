@@ -18,6 +18,25 @@ PHRASE = "disposable test unlock only"
 
 
 class RecorderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_review_skip(self):
+        session = Touchloop()
+        session.mode = "review"
+        session.review = dict(id="fresh", text="draft")
+        session.guided = session.scroll_pending = False
+        session.resume = asyncio.Event()
+        session.events = []
+        session.serial = 0
+        session.page = type("Page", (), {"url": "https://test.example"})()
+        with patch("touchloop.deliver") as send:
+            for reply in [[], [dict(type="review", id="old", send=True)],
+                          [dict(type="review", id="fresh", send=True,
+                                recipient="fixture@example.test", text="API key: sensitive")]]:
+                self.assertEqual((await session.tick(reply, 0))["mode"], "review")
+            await session.tick([dict(type="review", id="fresh", send=False)], 0)
+            self.assertEqual(session.mode, "recording")
+            self.assertIsNone(session.review)
+            send.assert_not_called()
+
     async def test_mail_reader(self):
         mail = dict(address="fixture@example.test", password="disposable")
         def respond(req):
@@ -93,7 +112,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("server.Providers.listen", lambda self: None)
     async def test_connected_mail_default(self):
-        with patch("server.read_inbox") as inbox, patch("controls.deliver") as send:
+        with patch("server.read_inbox") as inbox, patch("touchloop.deliver") as send:
             inbox.side_effect = [
                 {"messages":[dict(id="msg", sender="test", subject="Verification", date="Today")]},
                 {"text": "<b>Check mail</b>"}
@@ -101,7 +120,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
             await self.exercise(True, "fixture@example.test")
             self.assertEqual(send.call_count, 2)
             for call in send.call_args_list:
-                self.assertEqual(call.args[1], "Plan: Pro")
+                self.assertEqual(call.args[1], "Project North · ready")
                 self.assertEqual(call.args[0]["recipient"], "report@example.test")
 
     async def test_outlined_controls(self):
@@ -140,9 +159,9 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             <div role="menuitem" style="height:70px" onclick="window.menu=true">Menu</div>
                             <button aria-label="CAPTCHA" onclick="window.verified=true">Human check</button>
                             <input id="otp" type="text" autocomplete="one-time-code">
-                            <button data-clipboard-text="Pro">Copy plan</button>
+                            <button data-clipboard-text="Project North · ready">Copy plan</button>
                             <div style="height:200px" onclick="window.missed=true">Background</div>"""
-                        await site.route("**/*", lambda r: r.fulfill(content_type="text/html", body=form if guided else """
+                        await site.route("**/*", lambda r: r.fulfill(content_type="text/html; charset=utf-8", body=form if guided else """
                             <style>body{margin:0;height:3600px}button{width:100%;height:200px}</style>
                             <button onclick="this.textContent='Tapped'">Tap</button>"""))
                         await site.goto(target)
@@ -236,8 +255,11 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await enter_code(pages[0], "012345")
                             if mailbox:
                                 await tap(620)
-                                await page.fill("#tl-recipient", "report@example.test")
                                 await page.click("#tl-apply")
+                                await page.wait_for_selector("#tl-review:visible")
+                                self.assertEqual(await page.input_value("#tl-draft"), "Project North · ready")
+                                await page.fill("#tl-recipient", "report@example.test")
+                                await page.click("#tl-confirm")
                                 await page.get_by_text("Report accepted by SMTP.").wait_for()
                             await assign(250, "next")
                             await pages[0].wait_for_function("window.done",timeout=3000)
@@ -247,6 +269,10 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                             await page.get_by_text("CAPTCHA · Paused").wait_for(timeout=15000)
                             await verify(pages[1])
                             await enter_code(pages[1], "654321")
+                            if mailbox:
+                                await page.wait_for_selector("#tl-review:visible", timeout=15000)
+                                self.assertEqual(await page.input_value("#tl-recipient"), "report@example.test")
+                                await page.click("#tl-confirm")
                             self.assertTrue(await pages[1].evaluate("window.menu"))
                             await page.get_by_text("Replay finished").wait_for(timeout=15000)
                             self.assertTrue(await pages[1].evaluate("window.done"))
@@ -261,6 +287,7 @@ class RecorderTests(unittest.IsolatedAsyncioTestCase):
                                              ["control","control","control","manual","control","control"] + (["control"] if mailbox else []))
                             records = str(app.state.engine.data["touchloop"])
                             self.assertNotIn(secret, records)
+                            self.assertNotIn("Project North", records)
                             self.assertNotIn(email, records)
                             self.assertNotIn("012345", records)
                             self.assertNotIn("654321", records)

@@ -1,14 +1,13 @@
 """Inspect the live document and resolve user-approved control actions."""
 
-import asyncio
 import hashlib
+import re
 import secrets
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error
 
 from engine import check
-from reports import REPORT_FIELDS, copied_result, valid_recipient, deliver
 
 
 # No input values are read. On selection, return the actual matching element,
@@ -72,8 +71,8 @@ SCAN = """wanted => {
     // Keep the original identity for existing recordings.
     const display = name === type && kind === 'button' && (el.title || el.getAttribute('alt') ||
       (el.matches('input:is([type=button],[type=submit],[type=reset])') && el.value));
-    const copy = kind==='button' && (/^copy(?: |$)/i.test(name) || el.hasAttribute('data-clipboard-text'));
-    boxes.push({copy,declared:copy ? el.getAttribute('data-clipboard-text') : null,key,x,y,w:right-x,h:bottom-y,kind,name:display ? display.slice(0,80) : name,type,options,
+    const copy = kind==='button' && (/^copy(?: |$)/i.test(name) || el.matches('[data-clipboard-text],[data-clipboard-target]'));
+    boxes.push({copy,key,x,y,w:right-x,h:bottom-y,kind,name:display ? display.slice(0,80) : name,type,options,
       password:tag==='input' && type==='password' && !el.readOnly,
       email:field && !el.readOnly && ['text','email'].includes(type)});
   }
@@ -94,12 +93,6 @@ class Controls:
         controls = {}
         for box in await self.page.evaluate(SCAN, None):
             key = box.pop("key")
-            declared = box.pop("declared")
-            if declared:
-                for field, values in REPORT_FIELDS.items():
-                    if declared in values:
-                        box["result"] = copied_result(field, declared)
-                        break
             ident = hashlib.sha256(key.encode()).hexdigest()
             controls[ident] = (key, dict(box, id=ident))
         return controls
@@ -120,15 +113,21 @@ class Controls:
             el = handle.as_element()
             check(el and self.page.url == event["url"], "Page changed. Select again.")
             if action == "copyReport":
-                config = self.data.get("smtp")
-                check(config and box.get("result") and box["result"] == event["result"])
-                check(valid_recipient(event["recipient"]))
+                check(box["copy"] and self.data.get("smtp"))
+                # Only inspect the selected control. Never read an ambient clipboard.
+                text = await el.evaluate("""button => {
+                    const declared = button.getAttribute('data-clipboard-text');
+                    if (declared !== null) return declared;
+                    const selector = button.getAttribute('data-clipboard-target');
+                    if (!selector) return '';
+                    let target;
+                    try { target = document.querySelector(selector); } catch { return ''; }
+                    if (!target || target.matches('input,textarea,[contenteditable]') ||
+                        !target.checkVisibility({opacityProperty:true,visibilityProperty:true})) return '';
+                    return target.innerText || '';
+                }""")
                 await el.click(timeout=2500)
-                try:
-                    await asyncio.to_thread(deliver, dict(config, recipient=event["recipient"]),
-                                            box["result"], secrets.token_hex(16), recorder=True)
-                except Exception:
-                    raise RuntimeError("SMTP delivery unconfirmed. Check the inbox before retrying.") from None
+                return text if reviewable(text) else ""
             elif action == "promptCode":
                 check(box["kind"] == "field" and box["type"] in ("text", "tel", "number"))
                 await el.fill(event["value"], timeout=2500)
@@ -154,14 +153,19 @@ class Controls:
             await handle.dispose()
 
 
+def reviewable(text):
+    """Reject common credentials, invisible overrides and oversized drafts."""
+    return (isinstance(text, str) and 0 < len(text) <= 4096 and bool(text.strip())
+            and not re.search(r"(?i)password|api[ _-]?key|bearer |private key|secret|access.token|"
+                              r"verification code|one.time.code|[a-z0-9_/-]{28,}|^ *[0-9]{4,10} *$|"
+                              r"[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]", text))
+
+
 def control_event(raw):
     check(isinstance(raw["id"], str) and len(raw["id"]) == 64)
     action = raw["action"]
     check(isinstance(action, str) and len(action) <= 12)
     event = dict(type="control", id=raw["id"], action=action)
-    if action == "copyReport":
-        check(valid_recipient(raw["recipient"]) and isinstance(raw["result"], str))
-        event.update(recipient=raw["recipient"], result=raw["result"])
     if action == "password":
         check(isinstance(raw["vault"], str))
         event["vault"] = raw["vault"]

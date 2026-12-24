@@ -134,6 +134,7 @@ def create_app(root, demo=False):
         return dict(
             demo=demo,
             reportFields=list(REPORT_FIELDS),
+            reportRecipient=(data.get("smtp") or {}).get("recipient", "") if not demo else "",
             emailReady=not demo and bool(data.get("smtp")),
             flows=data["flows"],
             ops=ACTIONS,
@@ -175,7 +176,7 @@ def create_app(root, demo=False):
         if op == "list":
             return {"items": [dict(id=k, url=v["url"], created=v["created"],
                                    guided=v.get("guided", False), legacyEmail=not v.get("explicitEmail"),
-                                   reports=[e["result"] + " → " + e["recipient"] for e in v["events"]
+                                   reports=["Review required" for e in v["events"]
                                             if e.get("action") == "copyReport"],
                                    fills=sorted({e["action"] for e in v["events"]
                                                  if e["type"] == "control" and

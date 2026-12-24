@@ -1284,3 +1284,6 @@ input[type=checkbox] {
 #tl-messages button { display: block; text-align: left; white-space: normal; width: 100%; margin: 4px 0 }
 #tl-messages pre { white-space: pre-wrap; user-select: text; font: inherit }
 #touchloop #tl-recipient { width: 100% }
+#tl-review { width: min(430px, 94vw); max-height: 90dvh; overflow: auto }
+#tl-review label { display: block; margin-top: 12px }
+#tl-review textarea { width: 100%; padding: 10px; color: inherit; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; resize: vertical }

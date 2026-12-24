@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, Error
 
-from controls import CHALLENGE, Controls, control_event
+from controls import CHALLENGE, Controls, control_event, reviewable
+from reports import valid_recipient, deliver
 from engine import check
 from store import uid
 
@@ -146,7 +147,7 @@ class Touchloop:
         self.mode = "playing" if tape else "recording"
         self.code_target = None
         self.resume = asyncio.Event()
-        self.report_notice = ""
+        self.review = None
         self.events = []
         self.frame = ""
         self.serial = 0
@@ -177,9 +178,11 @@ class Touchloop:
     async def apply(self, event):
         kind = event["type"]
         if kind == "control":
-            await self.controls.apply(event)
+            draft = await self.controls.apply(event)
             if event["action"] == "copyReport":
-                self.report_notice = "Report accepted by SMTP."
+                self.resume.clear()
+                self.review = dict(id=uid(), text=draft, recipient=event.get("recipient", ""))
+                self.mode = "review"
             return
         check(self.mode == "manual" or not self.guided or kind == "wheel", "Choose an outlined control.")
         if kind == "wheel":
@@ -212,11 +215,12 @@ class Touchloop:
                         [event["x"], event["y"]])
                 else:
                     await self.apply(event)
+                    if self.mode == "review":
+                        paused = time.monotonic()
+                        await self.resume.wait()
+                        start += time.monotonic() - paused
             await asyncio.sleep(0.45)
             self.mode = "finished"
-        except RuntimeError:
-            self.report_notice = "Replay interrupted. Check delivery before retrying."
-            self.mode = "interrupted"
         except Exception:
             self.mode = "interrupted"
 
@@ -238,6 +242,27 @@ class Touchloop:
         check(isinstance(batch, list) and len(batch) <= 80)
         notice = ""
         check(not manual or self.mode == "manual")
+        if self.mode == "review" and batch:
+            response = batch[0]
+            batch = []
+            if response.get("type") == "review" and response.get("id") == self.review["id"]:
+                send = response.get("send") is True
+                address, body = response.get("recipient"), response.get("text")
+                if send and not (valid_recipient(address) and reviewable(body)):
+                    notice = "Check the email address and remove secrets or unsupported text."
+                else:
+                    self.review = None
+                    if send:
+                        if not self.task:
+                            self.events[-1]["recipient"] = address
+                        try:
+                            config = dict(self.controls.data["smtp"], recipient=address)
+                            await asyncio.to_thread(deliver, config, body, uid(), recorder=True)
+                            notice = "Report accepted by SMTP."
+                        except Exception:
+                            notice = "Delivery unconfirmed. Check the inbox before retrying."
+                    self.mode = "playing" if self.task else "recording"
+                    self.resume.set()
         if self.mode == "code" and batch:
             if len(batch) == 1 and batch[0]["type"] == "enterCode":
                 value = batch[0].get("value")
@@ -300,24 +325,22 @@ class Touchloop:
                     break
                 try:
                     await self.apply(event)
-                except RuntimeError:
-                    notice = "Delivery unconfirmed. Check the inbox before retrying."
-                    break
                 except (ValueError, Error):
                     if not self.guided:
                         raise
                     notice = "Control unavailable or changed. Select it again."
                     break
                 self.events.append(event)
+                if self.mode == "review":
+                    self.scroll_pending = False
+                    break
                 if event["type"] in ("wheel", "touchMove"):
                     self.scroll_pending = True
                 self.motion = time.monotonic()
         elif self.scroll_pending and self.last - self.motion > 0.55:
             await self.scroll_checkpoint()
         boxes = await self.controls.boxes() if self.guided and self.mode == "recording" else []
-        if self.report_notice:
-            notice, self.report_notice = self.report_notice, ""
-        return dict(mode=self.mode, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
+        return dict(mode=self.mode, review=self.review, boxes=boxes, notice=notice, serial=self.serial, count=len(self.events),
                     image=self.frame if seen is not None and seen != self.serial else "",
                     host=urlsplit(self.page.url).hostname)
 

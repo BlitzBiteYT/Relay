@@ -21,7 +21,9 @@ When connected, Mail.tm lists recent messages in the recorder during the code pa
 
 ### Copy button reports
 
-With SMTP configured and Outline controls on, select a Copy button declaring a supported result through `data-clipboard-text` (for example `Pro` or `Europe`). Choose **Copy · Email result (.txt)**, check the value and enter the recipient. Applying clicks the button and sends a report via the configured SMTP account. Confirmed replay repeats the send to the recorded recipient if the declared result still matches. Relay does not read or verify the clipboard. Unknown values and JavaScript-only copy buttons are click-only. Mail.tm cannot send outgoing mail.
+With SMTP configured and **Outline controls** on, select **Copy · Review & Email** and tap **Apply**. Relay clicks the button and opens an editable draft using the button’s declared text (`data-clipboard-text`) or visible non-input target (`data-clipboard-target`). This can differ from the final clipboard if the site modifies it. Relay does not monitor your phone or VM clipboard. If the button only uses JavaScript, paste the text manually or skip.
+
+Review up to 4,096 characters, remove any private data and check the recipient. **Send .txt** attaches the reviewed text as `relay-result.txt` via your configured SMTP sender. **Skip** continues without sending. Saved steps remember the recipient of a confirmed send and the control reference, excluding the draft. Each replay pauses for fresh confirmation, including for older Copy reports. Mail.tm is receive-only.
 
 ### Manual CAPTCHA checkpoints
 

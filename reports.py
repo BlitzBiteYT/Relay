@@ -58,7 +58,7 @@ def deliver(config, body, message_id, *, signup=False, recorder=False):
         message.replace_header("Subject", "Relay · copied result")
     message["Message-ID"] = "<" + message_id + "@relay.invalid>"
     message["Date"] = formatdate(localtime=False)
-    message.set_content(body)
+    message.set_content("Your reviewed text is attached." if recorder else body)
     filename = "relay-signup.txt" if signup else "relay-result.txt"
     message.add_attachment(body, subtype="plain", filename=filename)
     tls = ssl.create_default_context()
